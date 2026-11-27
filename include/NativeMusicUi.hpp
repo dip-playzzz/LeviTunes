@@ -5,6 +5,7 @@
 #include "MediaMetadata.hpp"
 #include "MusicLibrary.hpp"
 #include "VanillaUiAssets.hpp"
+#include "YtClient.hpp"
 
 class ConfigManager;
 
@@ -52,6 +53,21 @@ private:
                            u32 color);
     void setPanelShownUnlocked(bool shown);
     void saveButtonPosition();
+    // Online (YouTube Music) source.
+    struct OnlineItem {
+        char title[96];
+        char artist[64];
+        char id[16];
+        int seconds;
+    };
+    int listCount() const { return mOnline ? mOnlineCount : mVisibleCount; }
+    bool ensureOnlineReady();
+    void submitOnlineSearch();
+    void startOnlineItem(const OnlineItem& item);
+    void pollOnlineUnlocked();
+    void advanceOnline(int direction, bool fromCompletion);
+    void setOnlineStatus(const char* text);
+    static void* onlinePlayThreadMain(void* self);
     void refreshViewport();
     void restorePanelUiState();
     void savePanelUiState();
@@ -198,6 +214,21 @@ private:
     bool mBtnPressed{};
     bool mBtnMoved{};
     int mLastBtnSig{-1};
+    // Online source state.
+    bool mOnline{};
+    OnlineItem mOnlineItems[ytclient::MaxResults]{};
+    int mOnlineCount{};
+    int mOnlineSearchState{};
+    int mOnlineStreamState{};
+    OnlineItem mOnlinePending{};
+    bool mOnlinePendingActive{};
+    OnlineItem mOnlinePlay{};
+    char mOnlineStatus[112]{};
+    PThread mOnlineThread{};
+    bool mOnlineThreadStarted{};
+    volatile int mOnlineThreadState{};   // 0 idle, 1 running, 2 ok, 3 failed
+    char mOnlineThreadUrl[4096]{};
+    char mOnlineThreadIdentity[40]{};
     float mDragOffsetX{};
     float mDragOffsetY{};
 

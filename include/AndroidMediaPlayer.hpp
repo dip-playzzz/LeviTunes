@@ -53,6 +53,7 @@ private:
     void releasePlayerObject(jni::Env* env);
     void clearMethodCache();
     void lockState();
+    bool tryLockState();
     void unlockState();
 
     jni::Vm* mVm{};
@@ -88,5 +89,6 @@ private:
     float mVolume{0.8f};
     float mSpectrum[32]{};
     char mCurrentPath[512]{};
+    Snapshot mLastSnapshot{};
     volatile int mStateLock{};
 };

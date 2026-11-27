@@ -266,6 +266,10 @@ void NativeMusicUi::shutdown() {
     }
     mInitialScanApplied = false;
     stopAnimationThread();
+    if (mOnlineThreadStarted) {
+        pthread_join(mOnlineThread, nullptr);
+        mOnlineThreadStarted = false;
+    }
     ScopedUiBusy guard(&mUiBusy, true);
     savePanelUiState();
     setSearchActive(false);
@@ -436,6 +440,7 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
             ScopedUiBusy guard(&self->mUiBusy, false);
             if (guard.locked()) {
                 self->tickPlaybackUnlocked();
+                self->pollOnlineUnlocked();
                 if (__atomic_load_n(&self->mOpen, __ATOMIC_ACQUIRE) != 0 &&
                     __atomic_load_n(&self->mPanelShown,
                                     __ATOMIC_ACQUIRE) == 0 &&
@@ -785,7 +790,7 @@ int NativeMusicUi::classifyControl(float x, float y, float panelX,
         const float rel = (y - listY) / scale + mScrollPx;
         const int index = static_cast<int>(rel / RowPitch);
         const float within = rel - static_cast<float>(index) * RowPitch;
-        if (rel >= 0.0f && index >= 0 && index < mVisibleCount &&
+        if (rel >= 0.0f && index >= 0 && index < listCount() &&
             within <= RowHeight &&
             x <= listX + (ListW - ScrollBarGutter) * scale)
             return ControlRowBase + index;
@@ -837,12 +842,12 @@ void NativeMusicUi::volumeFromPointer(float x, float panelX, float panelY,
 }
 
 float NativeMusicUi::maxScroll() const {
-    const float content = static_cast<float>(mVisibleCount) * RowPitch;
+    const float content = static_cast<float>(listCount()) * RowPitch;
     return maxFloat(0.0f, content - ListH);
 }
 
 void NativeMusicUi::clampScroll() {
-    if (mVisibleCount <= 0) return;   // keep the restored position until a scan lands
+    if (listCount() <= 0) return;   // keep the restored position until a scan lands
     mScrollPx = clampFloat(mScrollPx, 0.0f, maxScroll());
     syncPageFromScroll();
 }
@@ -959,6 +964,10 @@ bool NativeMusicUi::startPlayback(const char* path) {
 }
 
 void NativeMusicUi::advanceTrack(int direction, bool fromCompletion) {
+    if (mSnapshot.hasMedia && strncmp(mSnapshot.path, "yt:", 3) == 0) {
+        advanceOnline(direction, fromCompletion);
+        return;
+    }
     int sourceFilter = -1;
     if (mSnapshot.hasMedia) {
         sourceFilter = mPlaybackSourceFilter;
@@ -1077,6 +1086,7 @@ bool NativeMusicUi::onKey(int keyCode, unsigned int, bool isKeyDown) {
     if (keyCode == 67) {
         eraseLastSearchGlyph();
     } else if (keyCode == 66) {
+        if (mOnline) submitOnlineSearch();
         setSearchActive(false);
     } else if (keyCode == 4 || keyCode == 111) {
         setSearchActive(false);
@@ -1107,6 +1117,13 @@ void NativeMusicUi::activateControl(int control) {
     } else if (control == ControlLoop) {
         mConfig->setLoopMode((mConfig->config().loopMode + 1) % 3);
         mPlayer->setLooping(false);
+    } else if (control == ControlPlayPause &&
+               mSnapshot.hasMedia && strncmp(mSnapshot.path, "yt:", 3) == 0) {
+        if (mPlayer->isPlaying()) mPlayer->pause();
+        else if (mPlayer->paused()) mPlayer->resume();
+        else if (mOnlinePlay.id[0]) startOnlineItem(mOnlinePlay);
+    } else if (control == ControlPlayPause && mOnline) {
+        if (mOnlineCount > 0) startOnlineItem(mOnlineItems[0]);
     } else if (control == ControlPlayPause) {
         int selected = selectedGlobalIndex();
         if (visibleIndexOfGlobal(selected) < 0 && mVisibleCount > 0)
@@ -1139,6 +1156,8 @@ void NativeMusicUi::activateControl(int control) {
     } else if (control == ControlClearSearch) {
         clearSearch();
         setSearchActive(true);
+    } else if (control == ControlSort && mOnline) {
+        submitOnlineSearch();
     } else if (control == ControlSort) {
         mSortMode = (mSortMode + 1) % 3;
         mScrollPx = 0.0f; mFlingVel = 0.0f; mPage = 0;
@@ -1158,16 +1177,30 @@ void NativeMusicUi::activateControl(int control) {
         }
     } else if (control == ControlSourceCycle || control == ControlAllSource) {
         // The source chip cycles: All music -> folder 1 -> folder 2 -> ...
+        // ... -> last folder -> Online (YouTube Music) -> All music.
         const int total = mLibrary ? mLibrary->sourceCount() + 1 : 1;
-        mActiveTab = control == ControlAllSource
-            ? 0 : (mActiveTab + 1) % (total > 0 ? total : 1);
+        if (control == ControlAllSource) {
+            mOnline = false;
+            mActiveTab = 0;
+        } else if (mOnline) {
+            mOnline = false;
+            mActiveTab = 0;
+        } else if (mActiveTab >= total - 1) {
+            mOnline = true;       // keep mActiveTab on the last folder
+            ensureOnlineReady();
+        } else {
+            mActiveTab = mActiveTab + 1;
+        }
         mScrollPx = 0.0f; mFlingVel = 0.0f; mPage = 0;
         markFilterDirty();
         rebuildVisibleIndex();
         ensureSourceVisible();
     } else if (control >= ControlRowBase) {
         const int visible = control - ControlRowBase;
-        if (visible >= 0 && visible < mVisibleCount)
+        if (mOnline) {
+            if (visible >= 0 && visible < mOnlineCount)
+                startOnlineItem(mOnlineItems[visible]);
+        } else if (visible >= 0 && visible < mVisibleCount)
             selectTrackInternal(mVisibleIndices[visible],
                                 true, false, currentSourceFilter());
     }
@@ -1959,6 +1992,10 @@ void NativeMusicUi::renderUnlocked() {
 
     const bool playing = mSnapshot.playing;
     const int selected = selectedGlobalIndex();
+    const bool onlineNow = mSnapshot.hasMedia &&
+                           strncmp(mSnapshot.path, "yt:", 3) == 0;
+    const bool onlineLoading = mOnlinePendingActive ||
+        __atomic_load_n(&mOnlineThreadState, __ATOMIC_ACQUIRE) == 1;
 
     // --- card -------------------------------------------------------------
     addRect(panelX + 3 * s, panelY + 7 * s, panelW, panelH,
@@ -1978,7 +2015,12 @@ void NativeMusicUi::renderUnlocked() {
                 onAccent, 1.5f * s);
     }
     addText(panelX + 54 * s, panelY + 10 * s, titleFont, "LeviTunes", textC);
-    addText(panelX + 54 * s, panelY + 38 * s, smallFont, "LOCAL PLAYER", mutedC);
+    if (mOnline)
+        addTextFlow(panelX + 54 * s, panelY + 38 * s, smallFont,
+                    mOnlineStatus[0] ? mOnlineStatus : "ONLINE - YOUTUBE MUSIC",
+                    panelW - 54 * s - 134 * s, mutedC);
+    else
+        addText(panelX + 54 * s, panelY + 38 * s, smallFont, "LOCAL PLAYER", mutedC);
 
     {
         const float chipW = 104 * s, chipH = 28 * s;
@@ -1987,7 +2029,8 @@ void NativeMusicUi::renderUnlocked() {
         const char* status = "Idle";
         u32 statusColor = mutedC;
         u32 dotColor = dimC;
-        if (playing) { status = "Playing"; statusColor = accent; dotColor = accent; }
+        if (onlineLoading) { status = "Loading"; statusColor = amber; dotColor = amber; }
+        else if (playing) { status = "Playing"; statusColor = accent; dotColor = accent; }
         else if (mSnapshot.hasMedia) { status = "Paused"; statusColor = amber; dotColor = amber; }
         addInset(chipX, chipY, chipW, chipH, 14 * s, s,
                  insetC, edgeDark, edgeLight);
@@ -2020,7 +2063,8 @@ void NativeMusicUi::renderUnlocked() {
                           0.55f * s, mutedC);
         } else {
             addText(textX, rowY + 10 * s, bodyFont,
-                    "Search songs, artists", mutedC);
+                    mOnline ? "Search YouTube Music" : "Search songs, artists",
+                    mutedC);
         }
         if (mSearchActive && ((mAnimationFrame / 8) & 1) == 0)
             addRect(caretX + 1 * s, rowY + 9 * s, 1.5f * s, 20 * s,
@@ -2036,12 +2080,14 @@ void NativeMusicUi::renderUnlocked() {
             addRaised(chipX, rowY, chipW, rowH, 19 * s, s,
                       raisedC, edgeDark, edgeLight);
         const char* sourceLabel = "All music";
-        if (mActiveTab > 0) {
+        if (mOnline) {
+            sourceLabel = "Online";
+        } else if (mActiveTab > 0) {
             const MusicSource* source = mLibrary->source(mActiveTab - 1);
             if (source) sourceLabel = source->label;
         }
         addCircle(chipX + 17 * s, rowY + 19 * s, 4 * s,
-                  mActiveTab > 0 ? accent : mutedC);
+                  (mOnline || mActiveTab > 0) ? accent : mutedC);
         addTextFlow(chipX + 30 * s, rowY + 10 * s, bodyFont, sourceLabel,
                     chipW - 58 * s, softC);
         addTriangle(chipX + chipW - 23 * s, rowY + 16 * s,
@@ -2057,10 +2103,17 @@ void NativeMusicUi::renderUnlocked() {
         else
             addRaised(sortX, rowY, sortW, rowH, 19 * s, s,
                       raisedC, edgeDark, edgeLight);
-        drawSortIcon(sortX + 18 * s, rowY + 19 * s, 0.6f * s, mutedC);
-        const char* sortText = mSortMode == 0 ? "Custom" :
-                               (mSortMode == 1 ? "Title A-Z" : "Artist A-Z");
-        addText(sortX + 34 * s, rowY + 10 * s, bodyFont, sortText, softC);
+        if (mOnline) {
+            drawSearchIcon(sortX + 22 * s, rowY + 18 * s, 0.6f * s, accent, insetC);
+            addText(sortX + 38 * s, rowY + 10 * s, bodyFont,
+                    mOnlineSearchState == ytclient::Busy ? "Searching" : "Search",
+                    accent);
+        } else {
+            drawSortIcon(sortX + 18 * s, rowY + 19 * s, 0.6f * s, mutedC);
+            const char* sortText = mSortMode == 0 ? "Custom" :
+                                   (mSortMode == 1 ? "Title A-Z" : "Artist A-Z");
+            addText(sortX + 34 * s, rowY + 10 * s, bodyFont, sortText, softC);
+        }
     }
 
     // --- scrolling song list ----------------------------------------------
@@ -2076,7 +2129,7 @@ void NativeMusicUi::renderUnlocked() {
     const float viewBottom = listY + listH;
     int firstRow = static_cast<int>(mScrollPx / RowPitch);
     if (firstRow < 0) firstRow = 0;
-    for (int index = firstRow; index < mVisibleCount; ++index) {
+    for (int index = firstRow; index < (mOnline ? 0 : mVisibleCount); ++index) {
         const float top = listY + (static_cast<float>(index) * RowPitch -
                                    mScrollPx) * s;
         if (top >= viewBottom) break;
@@ -2126,7 +2179,78 @@ void NativeMusicUi::renderUnlocked() {
                     rowW - 60 * s, mutedC);
     }
 
-    if (mVisibleCount == 0) {
+    // Online results.
+    for (int index = firstRow; mOnline && index < mOnlineCount; ++index) {
+        const float top = listY + (static_cast<float>(index) * RowPitch -
+                                   mScrollPx) * s;
+        if (top >= viewBottom) break;
+        const float bottom = top + RowHeight * s;
+        if (bottom <= viewTop) continue;
+        const OnlineItem& item = mOnlineItems[index];
+        const bool full = top >= viewTop && bottom <= viewBottom;
+        const bool selectedRow = onlineNow && strcmp(item.id, mOnlinePlay.id) == 0;
+        const bool loadingRow = mOnlinePendingActive &&
+                                strcmp(item.id, mOnlinePending.id) == 0;
+        const bool pressed = mPressedControl == ControlRowBase + index;
+        const float clipTop = maxFloat(top, viewTop);
+        const float clipBottom = minFloat(bottom, viewBottom);
+        if (pressed || selectedRow || loadingRow)
+            addRect(listX, clipTop, rowW, clipBottom - clipTop,
+                    pressed ? hoverC : selC,
+                    minFloat(12 * s, (clipBottom - clipTop) * 0.5f));
+        if (!full) continue;
+        if (selectedRow)
+            addRect(listX + 1 * s, top + 10 * s, 3 * s, 24 * s,
+                    accent, 1.5f * s);
+        if (selectedRow && playing) {
+            for (int bar = 0; bar < 3; ++bar) {
+                const float level = clampFloat(mSpectrum[bar], 0.0f, 1.0f);
+                const float height = (5.0f + level * 14.0f) * s;
+                addRect(listX + (14 + bar * 6) * s,
+                        top + 30 * s - height, 3.5f * s, height,
+                        accent, 1.5f * s);
+            }
+        } else {
+            char number[12]{};
+            snprintf(number, sizeof(number), "%d", index + 1);
+            addTextCentered(listX + 4 * s, top, 34 * s, RowHeight * s,
+                            smallFont, number,
+                            (selectedRow || loadingRow) ? accent : dimC);
+        }
+        addTextFlow(listX + 46 * s, top + 6 * s, bodyFont,
+                    item.title[0] ? item.title : "Untitled",
+                    rowW - 60 * s, (selectedRow || loadingRow) ? accent : textC);
+        char meta[96]{};
+        if (item.seconds > 0)
+            snprintf(meta, sizeof(meta), "%s  -  %d:%02d", item.artist,
+                     item.seconds / 60, item.seconds % 60);
+        else
+            snprintf(meta, sizeof(meta), "%s", item.artist);
+        addTextFlow(listX + 46 * s, top + 25 * s, smallFont, meta,
+                    rowW - 60 * s, mutedC);
+    }
+
+    if (mOnline && mOnlineCount == 0) {
+        const char* headline = "Search YouTube Music";
+        const char* detail = "Type a song or artist, then tap Search";
+        if (mOnlineSearchState == ytclient::Busy) {
+            headline = "Searching...";
+            detail = "";
+        } else if (mOnlineSearchState == ytclient::Failed) {
+            headline = "Search failed";
+            detail = mOnlineStatus;
+        } else if (mOnlineSearchState == ytclient::Done) {
+            headline = "No results";
+            detail = "Try another search";
+        } else if (mOnlineStatus[0]) {
+            headline = "Online unavailable";
+            detail = mOnlineStatus;
+        }
+        addTextCentered(listX, listY + 62 * s, listW, 30 * s, bodyFont + 2 * s,
+                        headline, softC);
+        addTextFlow(listX + 24 * s, listY + 98 * s, smallFont, detail,
+                    listW - 48 * s, mutedC);
+    } else if (!mOnline && mVisibleCount == 0) {
         addTextCentered(listX, listY + 62 * s, listW, 30 * s, bodyFont + 2 * s,
                         mScanRunning ? "Scanning music folders..."
                                      : (mSearchText[0] ? "No matching songs"
@@ -2137,7 +2261,7 @@ void NativeMusicUi::renderUnlocked() {
                                        : "Use IMPORT to add songs",
                         mutedC);
     } else if (maxScroll() > 0.5f) {
-        const float content = static_cast<float>(mVisibleCount) * RowPitch;
+        const float content = static_cast<float>(listCount()) * RowPitch;
         const float thumbH = minFloat(ListH, maxFloat(28.0f,
                                                       ListH * ListH / content));
         const float thumbY = (ListH - thumbH) * (mScrollPx / maxScroll());
@@ -2152,12 +2276,17 @@ void NativeMusicUi::renderUnlocked() {
     addRaised(stripX, stripY, PlayerW * s, PlayerH * s, 18 * s, s,
               raisedC, edgeDark, edgeLight);
 
-    const MusicTrack* selectedTrack = mLibrary->track(selected);
-    const char* songTitle = selectedTrack
-        ? (selectedTrack->title[0] ? selectedTrack->title : selectedTrack->name)
-        : "Choose a song";
-    const char* artist = selectedTrack && selectedTrack->artist[0]
-        ? selectedTrack->artist : "LeviTunes";
+    const MusicTrack* selectedTrack = onlineNow ? nullptr
+                                                : mLibrary->track(selected);
+    const char* songTitle = onlineNow
+        ? mOnlinePlay.title
+        : (selectedTrack
+            ? (selectedTrack->title[0] ? selectedTrack->title : selectedTrack->name)
+            : "Choose a song");
+    const char* artist = onlineNow
+        ? (mOnlinePlay.artist[0] ? mOnlinePlay.artist : "YouTube Music")
+        : (selectedTrack && selectedTrack->artist[0]
+            ? selectedTrack->artist : "LeviTunes");
     if (selectedTrack) {
         MusicTrack* mutableTrack = mLibrary->trackMutable(selected);
         if (mutableTrack) mMetadata->ensure(*mutableTrack);
@@ -2256,6 +2385,201 @@ void NativeMusicUi::renderUnlocked() {
     mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands,
                              static_cast<usize>(mCommandCount));
     mVisible = mCommandCount > 0 ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Online (YouTube Music) source
+// ---------------------------------------------------------------------------
+
+void NativeMusicUi::setOnlineStatus(const char* text) {
+    snprintf(mOnlineStatus, sizeof(mOnlineStatus), "%s", text ? text : "");
+}
+
+bool NativeMusicUi::ensureOnlineReady() {
+    if (ytclient::isReady()) return true;
+    char why[96]{};
+    if (ytclient::init(mConfig->modRoot(), why, sizeof(why))) {
+        mOnlineStatus[0] = 0;
+        return true;
+    }
+    char text[112]{};
+    snprintf(text, sizeof(text), "%s", why);
+    setOnlineStatus(text);
+    return false;
+}
+
+void NativeMusicUi::submitOnlineSearch() {
+    if (!mSearchText[0]) {
+        setOnlineStatus("Type a song or artist first");
+        return;
+    }
+    if (!ensureOnlineReady()) return;
+    if (!ytclient::search(mSearchText)) {
+        setOnlineStatus("Could not start the search");
+        mOnlineSearchState = ytclient::Failed;
+        return;
+    }
+    mOnlineSearchState = ytclient::Busy;
+    mOnlineCount = 0;
+    mScrollPx = 0.0f;
+    mFlingVel = 0.0f;
+    setOnlineStatus("Searching...");
+}
+
+void NativeMusicUi::startOnlineItem(const OnlineItem& item) {
+    if (!item.id[0]) return;
+    if (!ensureOnlineReady()) return;
+    if (__atomic_load_n(&mOnlineThreadState, __ATOMIC_ACQUIRE) == 1) {
+        setOnlineStatus("Still loading the previous track...");
+        return;
+    }
+    // Copy first: `item` may point into mOnlineItems.
+    OnlineItem copy = item;
+    if (!ytclient::resolve(copy.id)) {
+        setOnlineStatus("Could not start loading the track");
+        return;
+    }
+    mOnlinePending = copy;
+    mOnlinePendingActive = true;
+    mOnlineStreamState = ytclient::Busy;
+    setOnlineStatus("Loading stream...");
+}
+
+void* NativeMusicUi::onlinePlayThreadMain(void*) {
+    NativeMusicUi* self = gNativeMusicUi;
+    int result = 3;
+    if (self) {
+        self->mPlayer->setLooping(false);
+        result = self->mPlayer->playAs(self->mOnlineThreadUrl,
+                                       self->mOnlineThreadIdentity) ? 2 : 3;
+    }
+    if (self) __atomic_store_n(&self->mOnlineThreadState, result, __ATOMIC_RELEASE);
+    return nullptr;
+}
+
+// Caller holds mUiBusy.
+void NativeMusicUi::pollOnlineUnlocked() {
+    bool changed = false;
+
+    const int threadState = __atomic_load_n(&mOnlineThreadState, __ATOMIC_ACQUIRE);
+    if (threadState == 2 || threadState == 3) {
+        if (mOnlineThreadStarted) {
+            pthread_join(mOnlineThread, nullptr);
+            mOnlineThreadStarted = false;
+        }
+        __atomic_store_n(&mOnlineThreadState, 0, __ATOMIC_RELEASE);
+        if (threadState == 2) {
+            mOnlinePlay = mOnlinePending;
+            mPlaybackWasRunning = true;
+            mCompletionHandled = false;
+            mCompletionIdleFrames = 0;
+            mLastPlaybackPositionMs = 0;
+            mLastPlaybackDurationMs = 0;
+            mOnlineStatus[0] = 0;
+            mPlayer->snapshot(mSnapshot);
+        } else {
+            setOnlineStatus("Could not play this track (stream refused)");
+            mCompletionHandled = true;   // do not auto-advance on a failure
+        }
+        mOnlinePendingActive = false;
+        changed = true;
+    }
+
+    if (mOnlineSearchState == ytclient::Busy ||
+        mOnlineStreamState == ytclient::Busy) {
+        const ytclient::Status st = ytclient::poll();
+        if (mOnlineSearchState == ytclient::Busy && st.search != ytclient::Busy) {
+            if (st.search == ytclient::Done) {
+                int count = 0;
+                for (int i = 0; i < st.resultCount && i < ytclient::MaxResults; ++i) {
+                    OnlineItem& item = mOnlineItems[count];
+                    if (ytclient::result(i, item.title, sizeof(item.title),
+                                         item.artist, sizeof(item.artist),
+                                         item.id, sizeof(item.id), item.seconds))
+                        ++count;
+                }
+                mOnlineCount = count;
+                mOnlineSearchState = ytclient::Done;
+                char text[48]{};
+                snprintf(text, sizeof(text), "%d results", count);
+                setOnlineStatus(count > 0 ? text : "");
+            } else {
+                char error[96]{};
+                if (!ytclient::errorText(error, sizeof(error)))
+                    snprintf(error, sizeof(error), "unknown error");
+                mOnlineSearchState = ytclient::Failed;
+                setOnlineStatus(error);
+            }
+            changed = true;
+        }
+        if (mOnlineStreamState == ytclient::Busy && st.stream != ytclient::Busy) {
+            mOnlineStreamState = st.stream;
+            char id[16]{};
+            ytclient::streamId(id, sizeof(id));
+            if (st.stream == ytclient::Done && id[0] &&
+                strcmp(id, mOnlinePending.id) == 0 &&
+                ytclient::streamUrl(mOnlineThreadUrl, sizeof(mOnlineThreadUrl))) {
+                snprintf(mOnlineThreadIdentity, sizeof(mOnlineThreadIdentity),
+                         "yt:%s", mOnlinePending.id);
+                __atomic_store_n(&mOnlineThreadState, 1, __ATOMIC_RELEASE);
+                if (pthread_create(&mOnlineThread, nullptr,
+                                   &NativeMusicUi::onlinePlayThreadMain,
+                                   this) == 0) {
+                    mOnlineThreadStarted = true;
+                    setOnlineStatus("Buffering...");
+                } else {
+                    __atomic_store_n(&mOnlineThreadState, 0, __ATOMIC_RELEASE);
+                    mOnlinePendingActive = false;
+                    setOnlineStatus("Could not start playback");
+                }
+            } else {
+                char error[96]{};
+                if (!ytclient::errorText(error, sizeof(error)))
+                    snprintf(error, sizeof(error), "no stream available");
+                mOnlinePendingActive = false;
+                setOnlineStatus(error);
+            }
+            changed = true;
+        }
+    }
+
+    if (changed && mOpen && mPanelShown) renderUnlocked();
+}
+
+void NativeMusicUi::advanceOnline(int direction, bool fromCompletion) {
+    if (!mOnlinePlay.id[0]) return;
+    const int loopMode = mConfig->config().loopMode;
+    if (fromCompletion && loopMode == 2) {
+        OnlineItem again = mOnlinePlay;
+        startOnlineItem(again);
+        return;
+    }
+    int current = -1;
+    for (int i = 0; i < mOnlineCount; ++i)
+        if (strcmp(mOnlineItems[i].id, mOnlinePlay.id) == 0) current = i;
+    const int count = mOnlineCount;
+    if (count <= 0) return;
+    // The playing track is not in the current results (new search): manual
+    // next/previous starts from the results, automatic advance just stops.
+    if (current < 0 && fromCompletion) return;
+    if (fromCompletion && count == 1 && loopMode == 0) return;
+    int next = 0;
+    if (mConfig->config().shuffleEnabled) {
+        next = randomVisibleIndex(count, current < 0 ? 0 : current);
+    } else if (current < 0) {
+        next = direction < 0 ? count - 1 : 0;
+    } else {
+        next = current + direction;
+        if (next < 0) next = count - 1;
+        if (next >= count) {
+            if (fromCompletion && loopMode == 0) return;
+            next = 0;
+        }
+    }
+    if (next >= 0 && next < count) {
+        OnlineItem item = mOnlineItems[next];
+        startOnlineItem(item);
+    }
 }
 
 // ---------------------------------------------------------------------------

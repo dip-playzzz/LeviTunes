@@ -1,8 +1,9 @@
 # LeviTunes
 
-> **Status: early development (0.1.0).** Today LeviTunes is the LeviMusic local
-> player plus a floating headphone button. Online search and streaming are
-> planned, see [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
+> **Status: early development (0.1.0).** LeviTunes is the LeviMusic local
+> player plus a floating headphone button and an experimental **Online** source
+> (YouTube Music search and streaming, see below). Plans are in
+> [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
 > YouTube, Google, Mojang or Microsoft.
 
 In-game local music player for LeviLaunchroid (Minecraft Bedrock, Android, ARM64).
@@ -100,6 +101,22 @@ Last verified: build id `5790e73466e108098540d65efd7898e2c1a0490a`
 - `src/NativeMusicUi.cpp` – HUD, input, playback queue
 - `src/LeviAbi.cpp`, `src/Mod*Hook.cpp`, `src/Compatibility.cpp` – preloader glue
 - `resources/ui/*.rgba` – panel textures (packed into the `.levipack`)
+
+## Online source (experimental)
+Tap the source chip until it says **Online**, type a song or artist, then tap
+**Search** (or press Enter). Tap a result to stream it. Next/previous, shuffle
+and loop work on the result list. If something fails, the line under the title
+shows the reason. Streaming from YouTube may violate YouTube's terms of
+service, use it at your own risk.
+
+How it is built: `ytbridge/` is a small Java library (NewPipeExtractor,
+GPLv3). `tools/build_ytbridge.sh` compiles it with Gradle and dexes it with d8;
+`package.sh` ships the result as `ytbridge/classes*.dex` inside the .levipack.
+The mod loads it at runtime. The extractor version is in
+`ytbridge/extractor-version.txt`; YouTube changes often, so bump it to the
+newest NewPipeExtractor release when search or playback stops working.
+Building it needs JDK 17, Gradle and internet access (the GitHub workflow
+sets this up); without them the mod still builds, minus the Online source.
 
 ## Credits
 See [NOTICE.md](NOTICE.md). The engine and UI derive from OfflineMusicPlayer by

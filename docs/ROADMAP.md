@@ -8,7 +8,7 @@ The C++ side calls it over JNI and gives the stream URL to the MediaPlayer.
 ## Phase 1: housekeeping (done)
 - Rename to LeviTunes, GPLv3 license, NOTICE with credits.
 
-## Phase 2: prototype
+## Phase 2: prototype (code written, needs on-device testing)
 - First test: can the game process reach the internet?
 - `YtBridge`: search(query), streamUrl(videoId); build script adds the extractor
   and its dependencies to the dex.

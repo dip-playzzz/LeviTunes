@@ -1,0 +1,271 @@
+package com.levitunes.yt;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import org.schabi.newpipe.extractor.InfoItem;
+import org.schabi.newpipe.extractor.NewPipe;
+import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.downloader.Downloader;
+import org.schabi.newpipe.extractor.downloader.Request;
+import org.schabi.newpipe.extractor.downloader.Response;
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
+import org.schabi.newpipe.extractor.localization.ContentCountry;
+import org.schabi.newpipe.extractor.localization.Localization;
+import org.schabi.newpipe.extractor.search.SearchExtractor;
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory;
+import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.extractor.stream.StreamInfo;
+import org.schabi.newpipe.extractor.stream.StreamInfoItem;
+import org.schabi.newpipe.extractor.MediaFormat;
+
+/**
+ * Called from the native LeviTunes mod over JNI (see src/YtClient.cpp).
+ * Every request runs on a worker thread; the native side polls the state
+ * getters, so nothing here ever blocks the game's threads.
+ */
+public final class YtBridge {
+    public static final int IDLE = 0, BUSY = 1, DONE = 2, ERROR = 3;
+    private static final int MAX_RESULTS = 20;
+    private static final String USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0";
+
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "LeviTunes-yt");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final Object INIT_LOCK = new Object();
+    private static boolean initialised;
+
+    private static final class Item {
+        String title = "", artist = "", id = "";
+        int seconds;
+    }
+
+    // search state
+    private static volatile int searchState = IDLE;
+    private static volatile int searchGen;
+    private static volatile List<Item> results = Collections.emptyList();
+    // stream state
+    private static volatile int streamState = IDLE;
+    private static volatile int streamGen;
+    private static volatile String streamUrl = "";
+    private static volatile String streamId = "";
+    // last error text (shared; short, shown in the panel)
+    private static volatile String error = "";
+
+    private YtBridge() {}
+
+    public static boolean ping() { return true; }
+
+    // ---- search -----------------------------------------------------------
+
+    public static void search(final String query) {
+        final int gen = ++searchGen;
+        searchState = BUSY;
+        error = "";
+        POOL.execute(() -> {
+            try {
+                ensureInit();
+                List<Item> found = runSearch(query, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS);
+                if (found.isEmpty())
+                    found = runSearch(query, YoutubeSearchQueryHandlerFactory.VIDEOS);
+                if (gen != searchGen) return;
+                results = found;
+                searchState = DONE;
+            } catch (Throwable t) {
+                if (gen != searchGen) return;
+                error = describe(t);
+                searchState = ERROR;
+            }
+        });
+    }
+
+    private static List<Item> runSearch(String query, String filter) throws Exception {
+        SearchExtractor extractor = ServiceList.YouTube.getSearchExtractor(
+                query, Collections.singletonList(filter), "");
+        extractor.fetchPage();
+        List<InfoItem> items = extractor.getInitialPage().getItems();
+        List<Item> out = new ArrayList<>();
+        for (InfoItem info : items) {
+            if (!(info instanceof StreamInfoItem)) continue;
+            StreamInfoItem stream = (StreamInfoItem) info;
+            String id = videoId(stream.getUrl());
+            if (id.isEmpty()) continue;
+            Item item = new Item();
+            item.id = id;
+            item.title = clean(stream.getName(), 90);
+            item.artist = clean(stream.getUploaderName(), 60);
+            long d = stream.getDuration();
+            item.seconds = d > 0 && d < 86400 ? (int) d : 0;
+            out.add(item);
+            if (out.size() >= MAX_RESULTS) break;
+        }
+        return out;
+    }
+
+    public static int searchState() { return searchState; }
+    public static int resultCount() { return results.size(); }
+    public static String resultTitle(int i) { Item it = item(i); return it == null ? "" : it.title; }
+    public static String resultArtist(int i) { Item it = item(i); return it == null ? "" : it.artist; }
+    public static String resultId(int i) { Item it = item(i); return it == null ? "" : it.id; }
+    public static int resultSeconds(int i) { Item it = item(i); return it == null ? 0 : it.seconds; }
+
+    private static Item item(int i) {
+        List<Item> list = results;
+        return i >= 0 && i < list.size() ? list.get(i) : null;
+    }
+
+    // ---- stream resolving ---------------------------------------------------
+
+    public static void resolve(final String id) {
+        final int gen = ++streamGen;
+        streamState = BUSY;
+        streamUrl = "";
+        streamId = id;
+        error = "";
+        POOL.execute(() -> {
+            try {
+                ensureInit();
+                StreamInfo info = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + id);
+                AudioStream best = null;
+                for (AudioStream s : info.getAudioStreams()) {
+                    if (!s.isUrl()) continue;
+                    if (best == null || better(s, best)) best = s;
+                }
+                if (gen != streamGen) return;
+                if (best == null) {
+                    error = "No playable audio stream";
+                    streamState = ERROR;
+                    return;
+                }
+                streamUrl = best.getContent();
+                streamState = DONE;
+            } catch (Throwable t) {
+                if (gen != streamGen) return;
+                error = describe(t);
+                streamState = ERROR;
+            }
+        });
+    }
+
+    // MediaPlayer handles AAC/M4A reliably; WebM/Opus only as a fallback.
+    private static boolean better(AudioStream a, AudioStream b) {
+        boolean am = a.getFormat() == MediaFormat.M4A;
+        boolean bm = b.getFormat() == MediaFormat.M4A;
+        if (am != bm) return am;
+        return a.getAverageBitrate() > b.getAverageBitrate();
+    }
+
+    public static int streamState() { return streamState; }
+    public static String streamUrl() { return streamUrl; }
+    public static String streamId() { return streamId; }
+    public static String error() { return error; }
+
+    // ---- helpers ------------------------------------------------------------
+
+    private static void ensureInit() {
+        synchronized (INIT_LOCK) {
+            if (initialised) return;
+            NewPipe.init(new Dl(), Localization.fromLocale(Locale.US), new ContentCountry("US"));
+            initialised = true;
+        }
+    }
+
+    private static String videoId(String url) {
+        if (url == null) return "";
+        int v = url.indexOf("v=");
+        if (v < 0) return "";
+        int end = url.indexOf('&', v);
+        String id = end < 0 ? url.substring(v + 2) : url.substring(v + 2, end);
+        return id.length() <= 15 ? id : "";
+    }
+
+    // Strips characters the in-game text renderer cannot draw (emoji, controls).
+    private static String clean(String s, int max) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length() && sb.length() < max; i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || (c >= 0xD800 && c <= 0xDFFF)) continue;
+            sb.append(c);
+        }
+        return sb.toString().trim();
+    }
+
+    private static String describe(Throwable t) {
+        String name = t.getClass().getSimpleName();
+        String msg = t.getMessage();
+        String text = msg == null || msg.isEmpty() ? name : name + ": " + msg;
+        return clean(text, 90);
+    }
+
+    /** NewPipeExtractor needs the app to supply HTTP; plain HttpURLConnection. */
+    private static final class Dl extends Downloader {
+        @Override
+        public Response execute(Request request) throws IOException, ReCaptchaException {
+            final String url = request.url();
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            try {
+                c.setRequestMethod(request.httpMethod());
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(20000);
+                c.setInstanceFollowRedirects(true);
+                boolean hasUa = false;
+                for (Map.Entry<String, List<String>> h : request.headers().entrySet()) {
+                    String name = h.getKey();
+                    // Let HttpURLConnection negotiate (and undo) compression itself.
+                    if (name.equalsIgnoreCase("Accept-Encoding")) continue;
+                    if (name.equalsIgnoreCase("User-Agent")) hasUa = true;
+                    boolean first = true;
+                    for (String value : h.getValue()) {
+                        if (first) c.setRequestProperty(name, value);
+                        else c.addRequestProperty(name, value);
+                        first = false;
+                    }
+                }
+                if (!hasUa) c.setRequestProperty("User-Agent", USER_AGENT);
+                byte[] body = request.dataToSend();
+                if (body != null && body.length > 0) {
+                    c.setDoOutput(true);
+                    try (OutputStream out = c.getOutputStream()) { out.write(body); }
+                }
+                int code = c.getResponseCode();
+                if (code == 429) throw new ReCaptchaException("reCaptcha Challenge requested", url);
+                InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                String text = "";
+                if (in != null) {
+                    try (InputStream stream = in) {
+                        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                        byte[] chunk = new byte[16384];
+                        int n;
+                        while ((n = stream.read(chunk)) > 0) buf.write(chunk, 0, n);
+                        text = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+                    }
+                }
+                Map<String, List<String>> headers = new HashMap<>();
+                for (Map.Entry<String, List<String>> e : c.getHeaderFields().entrySet())
+                    if (e.getKey() != null) headers.put(e.getKey(), e.getValue());
+                return new Response(code, c.getResponseMessage(), headers, text,
+                        c.getURL().toString());
+            } finally {
+                c.disconnect();
+            }
+        }
+    }
+}

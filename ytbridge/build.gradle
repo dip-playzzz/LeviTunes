@@ -1,0 +1,26 @@
+// Builds the YouTube helper (YtBridge + NewPipeExtractor and its dependencies)
+// as plain jars. tools/build_ytbridge.sh then dexes them with d8.
+plugins {
+    id 'java-library'
+}
+
+repositories {
+    mavenCentral()
+    maven { url 'https://jitpack.io' }
+}
+
+def extractorVersion = file('extractor-version.txt').text.trim()
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    implementation "com.github.TeamNewPipe:NewPipeExtractor:${extractorVersion}"
+}
+
+tasks.register('copyDeps', Copy) {
+    from configurations.runtimeClasspath
+    into layout.buildDirectory.dir('deps')
+}

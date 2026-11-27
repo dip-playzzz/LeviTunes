@@ -11,6 +11,10 @@ void AndroidMediaPlayer::lockState() {
     }
 }
 
+bool AndroidMediaPlayer::tryLockState() {
+    return __atomic_exchange_n(&mStateLock, 1, __ATOMIC_ACQUIRE) == 0;
+}
+
 void AndroidMediaPlayer::unlockState() {
     __atomic_store_n(&mStateLock, 0, __ATOMIC_RELEASE);
 }
@@ -399,7 +403,7 @@ bool AndroidMediaPlayer::setLooping(bool enabled) {
 bool AndroidMediaPlayer::captureSpectrum(float* bars, int count) {
     if (!bars || count <= 0) return false;
     if (count > 32) count = 32;
-    lockState();
+    if (!tryLockState()) return false;   // busy preparing a stream
     bool captured = false;
     if (mReady && mVm && mPrepared && mPlayer) {
         jni::EnvScope scope(mVm);
@@ -523,8 +527,14 @@ int AndroidMediaPlayer::positionMs() {
 }
 
 void AndroidMediaPlayer::snapshot(Snapshot& out) {
+    // While another thread is preparing a network stream it holds the state
+    // lock for seconds; return the previous snapshot instead of blocking the
+    // UI behind it.
+    if (!tryLockState()) {
+        out = mLastSnapshot;
+        return;
+    }
     memset(&out, 0, sizeof(out));
-    lockState();
     out.hasMedia = mPrepared;
     out.paused = mPaused;
     out.volume = mVolume;
@@ -540,6 +550,7 @@ void AndroidMediaPlayer::snapshot(Snapshot& out) {
                                            "MediaPlayer.getCurrentPosition", 0);
         }
     }
+    mLastSnapshot = out;
     unlockState();
 }
 

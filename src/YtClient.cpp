@@ -1,0 +1,290 @@
+#include "YtClient.hpp"
+#include "JniBridge.hpp"
+
+static constexpr const char* LogTag = "LeviTunes";
+
+extern "C" long lseek(int, long, int);
+
+namespace ytclient {
+namespace {
+
+jni::JClass gBridge{};
+jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
+    gResultArtist{}, gResultId{}, gResultSeconds{}, gResolve{}, gStreamState{},
+    gStreamUrl{}, gStreamId{}, gError{};
+bool gReady{};
+
+bool step(jni::Env* env, const char* what, const void* value) {
+    if (value && !jni::checkAndClearException(env, what)) return true;
+    levi_log(LOG_ERROR_VALUE, LogTag, "online helper: %s failed", what);
+    jni::checkAndClearException(env, what);
+    return false;
+}
+
+void setWhy(char* why, usize capacity, const char* text) {
+    if (!why || capacity == 0) return;
+    snprintf(why, capacity, "%s", text);
+}
+
+// Reads a whole file into a malloc'd buffer (caller frees). Returns size or -1.
+long readFile(const char* path, unsigned char** out) {
+    const int fd = open(path, 0 /* O_RDONLY */);
+    if (fd < 0) return -1;
+    const long size = lseek(fd, 0, 2 /* SEEK_END */);
+    if (size <= 0 || size > 48L * 1024 * 1024 || lseek(fd, 0, 0) != 0) {
+        close(fd);
+        return -1;
+    }
+    unsigned char* buffer = static_cast<unsigned char*>(malloc(static_cast<usize>(size)));
+    if (!buffer) { close(fd); return -1; }
+    long total = 0;
+    while (total < size) {
+        const long got = read(fd, buffer + total, static_cast<usize>(size - total));
+        if (got <= 0) break;
+        total += got;
+    }
+    close(fd);
+    if (total != size) { free(buffer); return -1; }
+    *out = buffer;
+    return size;
+}
+
+bool callString(jni::Env* env, jni::JMethodId method, const jni::JValue* args,
+                char* out, usize capacity) {
+    if (!out || capacity == 0) return false;
+    out[0] = 0;
+    jni::JString text = static_cast<jni::JString>(
+        jni::callStaticObjectMethodA(env, gBridge, method, args));
+    if (jni::checkAndClearException(env, "YtBridge string call") || !text)
+        return false;
+    const char* chars = jni::getStringUtfChars(env, text);
+    if (chars) {
+        snprintf(out, capacity, "%s", chars);
+        jni::releaseStringUtfChars(env, text, chars);
+    }
+    jni::deleteLocalRef(env, text);
+    return true;
+}
+
+int callInt(jni::Env* env, jni::JMethodId method, const jni::JValue* args) {
+    const int value = jni::callStaticIntMethodA(env, gBridge, method, args);
+    return jni::checkAndClearException(env, "YtBridge int call") ? 0 : value;
+}
+
+} // namespace
+
+bool isReady() { return gReady; }
+
+bool init(const char* modRoot, char* why, usize whyCapacity) {
+    if (gReady) return true;
+    if (!modRoot || !modRoot[0]) {
+        setWhy(why, whyCapacity, "mod folder unknown");
+        return false;
+    }
+    jni::Vm* vm = jni::javaVm();
+    if (!vm) { setWhy(why, whyCapacity, "no Java VM"); return false; }
+
+    // Gather classes.dex, classes2.dex, ...
+    unsigned char* data[8]{};
+    long sizes[8]{};
+    int count = 0;
+    for (int i = 1; i <= 8; ++i) {
+        char path[640];
+        if (i == 1) snprintf(path, sizeof(path), "%s/ytbridge/classes.dex", modRoot);
+        else snprintf(path, sizeof(path), "%s/ytbridge/classes%d.dex", modRoot, i);
+        sizes[count] = readFile(path, &data[count]);
+        if (sizes[count] < 0) break;
+        ++count;
+    }
+    if (count == 0) {
+        levi_log(LOG_WARN_VALUE, LogTag,
+                 "online helper: no dex files in %s/ytbridge", modRoot);
+        setWhy(why, whyCapacity, "helper files missing (ytbridge folder)");
+        return false;
+    }
+
+    auto freeAll = [&]() { for (int i = 0; i < count; ++i) free(data[i]); };
+
+    jni::EnvScope scope(vm);
+    jni::Env* env = scope.get();
+    if (!env) { freeAll(); setWhy(why, whyCapacity, "no JNI env"); return false; }
+
+    jni::JClass bufferClass = jni::findClass(env, "java/nio/ByteBuffer");
+    jni::JMethodId wrap = jni::getStaticMethodId(env, bufferClass, "wrap",
+                                                 "([B)Ljava/nio/ByteBuffer;");
+    if (!step(env, "find ByteBuffer.wrap", wrap)) {
+        freeAll(); setWhy(why, whyCapacity, "JNI error (ByteBuffer)"); return false;
+    }
+    jni::JArray buffers = jni::newObjectArray(env, count, bufferClass, nullptr);
+    if (!step(env, "allocate ByteBuffer[]", buffers)) {
+        freeAll(); setWhy(why, whyCapacity, "JNI error (array)"); return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        jni::JByteArray bytes = jni::newByteArray(env, static_cast<jni::JSize>(sizes[i]));
+        if (!step(env, "allocate dex array", bytes)) {
+            freeAll(); setWhy(why, whyCapacity, "out of memory loading helper"); return false;
+        }
+        jni::setByteArrayRegion(env, bytes, 0, static_cast<jni::JSize>(sizes[i]),
+                                reinterpret_cast<const jni::JByte*>(data[i]));
+        free(data[i]);
+        data[i] = nullptr;
+        jni::JValue wrapArg{};
+        wrapArg.l = bytes;
+        jni::JObject buffer = jni::callStaticObjectMethodA(env, bufferClass, wrap, &wrapArg);
+        if (!step(env, "ByteBuffer.wrap", buffer)) {
+            freeAll(); setWhy(why, whyCapacity, "JNI error (wrap)"); return false;
+        }
+        jni::setObjectArrayElement(env, buffers, i, buffer);
+        jni::deleteLocalRef(env, buffer);
+        jni::deleteLocalRef(env, bytes);
+    }
+    // Freed above one by one; make freeAll a no-op for the rest of the function.
+    count = 0;
+
+    jni::JClass loaderClass = jni::findClass(env, "dalvik/system/InMemoryDexClassLoader");
+    if (!step(env, "find InMemoryDexClassLoader", loaderClass)) {
+        setWhy(why, whyCapacity, "Android too old for the helper"); return false;
+    }
+    jni::JMethodId loaderCtor = jni::getMethodId(
+        env, loaderClass, "<init>", "([Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V");
+    if (!step(env, "find InMemoryDexClassLoader.<init>", loaderCtor)) {
+        setWhy(why, whyCapacity, "Android too old for the helper (needs 8.1+)"); return false;
+    }
+    // Parent = boot loader: the helper brings its own copies of its libraries
+    // and must not pick up different versions from the launcher app.
+    jni::JValue loaderArgs[2]{};
+    loaderArgs[0].l = buffers;
+    loaderArgs[1].l = nullptr;
+    jni::JObject loader = jni::newObjectA(env, loaderClass, loaderCtor, loaderArgs);
+    if (!step(env, "create InMemoryDexClassLoader", loader)) {
+        setWhy(why, whyCapacity, "could not load helper dex"); return false;
+    }
+
+    jni::JClass classLoaderClass = jni::findClass(env, "java/lang/ClassLoader");
+    jni::JMethodId loadClass = jni::getMethodId(
+        env, classLoaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    if (!step(env, "find ClassLoader.loadClass", loadClass)) {
+        setWhy(why, whyCapacity, "JNI error (loadClass)"); return false;
+    }
+    jni::JString className = jni::newStringUtf(env, "com.levitunes.yt.YtBridge");
+    jni::JValue nameArg{};
+    nameArg.l = className;
+    jni::JObject bridge = jni::callObjectMethodA(env, loader, loadClass, &nameArg);
+    if (!step(env, "load YtBridge", bridge)) {
+        setWhy(why, whyCapacity, "helper class not found in dex"); return false;
+    }
+    jni::JClass bridgeGlobal = static_cast<jni::JClass>(jni::newGlobalRef(env, bridge));
+    if (!step(env, "pin YtBridge", bridgeGlobal)) {
+        setWhy(why, whyCapacity, "JNI error (pin)"); return false;
+    }
+
+    auto method = [&](const char* name, const char* signature) {
+        return jni::getStaticMethodId(env, bridgeGlobal, name, signature);
+    };
+    jni::JMethodId ping = method("ping", "()Z");
+    gSearch = method("search", "(Ljava/lang/String;)V");
+    gSearchState = method("searchState", "()I");
+    gResultCount = method("resultCount", "()I");
+    gResultTitle = method("resultTitle", "(I)Ljava/lang/String;");
+    gResultArtist = method("resultArtist", "(I)Ljava/lang/String;");
+    gResultId = method("resultId", "(I)Ljava/lang/String;");
+    gResultSeconds = method("resultSeconds", "(I)I");
+    gResolve = method("resolve", "(Ljava/lang/String;)V");
+    gStreamState = method("streamState", "()I");
+    gStreamUrl = method("streamUrl", "()Ljava/lang/String;");
+    gStreamId = method("streamId", "()Ljava/lang/String;");
+    gError = method("error", "()Ljava/lang/String;");
+    const bool all = ping && gSearch && gSearchState && gResultCount &&
+                     gResultTitle && gResultArtist && gResultId &&
+                     gResultSeconds && gResolve && gStreamState && gStreamUrl &&
+                     gStreamId && gError;
+    if (!step(env, "find YtBridge methods", all ? static_cast<const void*>(ping) : nullptr)) {
+        setWhy(why, whyCapacity, "helper version mismatch"); return false;
+    }
+    // Run the class initialiser and prove the helper is alive.
+    const bool alive = jni::callStaticBooleanMethodA(env, bridgeGlobal, ping, nullptr) != 0;
+    if (jni::checkAndClearException(env, "YtBridge.ping") || !alive) {
+        setWhy(why, whyCapacity, "helper failed to start"); return false;
+    }
+    gBridge = bridgeGlobal;
+    gReady = true;
+    levi_log(LOG_INFO_VALUE, LogTag, "online helper ready (%s/ytbridge)", modRoot);
+    return true;
+}
+
+bool search(const char* query) {
+    if (!gReady || !query || !query[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString text = jni::newStringUtf(env, query);
+    jni::JValue arg{};
+    arg.l = text;
+    jni::callStaticVoidMethodA(env, gBridge, gSearch, &arg);
+    if (text) jni::deleteLocalRef(env, text);
+    return !jni::checkAndClearException(env, "YtBridge.search");
+}
+
+bool resolve(const char* videoId) {
+    if (!gReady || !videoId || !videoId[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString text = jni::newStringUtf(env, videoId);
+    jni::JValue arg{};
+    arg.l = text;
+    jni::callStaticVoidMethodA(env, gBridge, gResolve, &arg);
+    if (text) jni::deleteLocalRef(env, text);
+    return !jni::checkAndClearException(env, "YtBridge.resolve");
+}
+
+Status poll() {
+    Status status{};
+    if (!gReady) return status;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return status;
+    status.search = callInt(env, gSearchState, nullptr);
+    status.stream = callInt(env, gStreamState, nullptr);
+    status.resultCount = callInt(env, gResultCount, nullptr);
+    if (status.resultCount > MaxResults) status.resultCount = MaxResults;
+    return status;
+}
+
+bool result(int index, char* title, usize titleCap, char* artist,
+            usize artistCap, char* id, usize idCap, int& seconds) {
+    if (!gReady) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JValue arg{};
+    arg.i = index;
+    const bool ok = callString(env, gResultTitle, &arg, title, titleCap) &&
+                    callString(env, gResultArtist, &arg, artist, artistCap) &&
+                    callString(env, gResultId, &arg, id, idCap);
+    seconds = callInt(env, gResultSeconds, &arg);
+    return ok && id[0] != 0;
+}
+
+bool streamUrl(char* out, usize capacity) {
+    if (!gReady) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env && callString(env, gStreamUrl, nullptr, out, capacity) && out[0];
+}
+
+bool streamId(char* out, usize capacity) {
+    if (!gReady) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env && callString(env, gStreamId, nullptr, out, capacity);
+}
+
+bool errorText(char* out, usize capacity) {
+    if (!gReady) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env && callString(env, gError, nullptr, out, capacity) && out[0];
+}
+
+} // namespace ytclient

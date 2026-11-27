@@ -95,6 +95,10 @@ JInt callIntMethodA(Env* env, JObject object, JMethodId method,
                     const JValue* arguments);
 JInt getIntField(Env* env, JObject object, JFieldId field);
 JSize getArrayLength(Env* env, JArray array);
+JArray newObjectArray(Env* env, JSize length, JClass elementClass,
+                      JObject initial);
+void setObjectArrayElement(Env* env, JArray array, JSize index,
+                           JObject value);
 JByteArray newByteArray(Env* env, JSize length);
 JIntArray newIntArray(Env* env, JSize length);
 void getByteArrayRegion(Env* env, JByteArray array, JSize start,

@@ -31,6 +31,8 @@ constexpr usize NewStringUtfIndex = 167;
 constexpr usize GetStringUtfCharsIndex = 169;
 constexpr usize ReleaseStringUtfCharsIndex = 170;
 constexpr usize GetArrayLengthIndex = 171;
+constexpr usize NewObjectArrayIndex = 172;
+constexpr usize SetObjectArrayElementIndex = 174;
 constexpr usize NewByteArrayIndex = 176;
 constexpr usize NewIntArrayIndex = 179;
 constexpr usize GetByteArrayRegionIndex = 200;
@@ -259,6 +261,21 @@ JSize getArrayLength(Env* env, JArray array) {
     using Fn = JSize (*)(Env*, JArray);
     auto function = envFunction<Fn>(env, GetArrayLengthIndex);
     return function && array ? function(env, array) : 0;
+}
+
+JArray newObjectArray(Env* env, JSize length, JClass elementClass,
+                      JObject initial) {
+    using Fn = JArray (*)(Env*, JSize, JClass, JObject);
+    auto function = envFunction<Fn>(env, NewObjectArrayIndex);
+    return function && elementClass && length > 0
+        ? function(env, length, elementClass, initial) : nullptr;
+}
+
+void setObjectArrayElement(Env* env, JArray array, JSize index,
+                           JObject value) {
+    using Fn = void (*)(Env*, JArray, JSize, JObject);
+    auto function = envFunction<Fn>(env, SetObjectArrayElementIndex);
+    if (function && array) function(env, array, index, value);
 }
 
 JByteArray newByteArray(Env* env, JSize length) {
