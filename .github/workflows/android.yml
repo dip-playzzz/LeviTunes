@@ -1,0 +1,58 @@
+name: LeviTunes Android Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'integration/**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout LeviTunes
+        uses: actions/checkout@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK and the pieces needed for the picker dex
+        run: sdkmanager "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up JDK (compiles the picker helper)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build and package
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/28.2.13676358"
+          export REQUIRE_PICKER=1
+          ./package.sh "$GITHUB_WORKSPACE/LeviTunes.levipack"
+
+      - name: Upload .levipack
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeviTunes-levipack
+          path: LeviTunes.levipack
+          if-no-files-found: error
+
+      - name: Upload native library
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeviTunes-ARM64
+          path: build/liblevi_tunes.so
+          if-no-files-found: error
+
+      - name: Upload unstripped library (for crash symbolication)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeviTunes-ARM64-unstripped
+          path: build/liblevi_tunes.so.unstripped
+          if-no-files-found: error

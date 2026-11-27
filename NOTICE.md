@@ -1,0 +1,29 @@
+# Notice and credits
+
+LeviTunes is a new project by dip-playzzz, started from the author's own
+LeviMusic source tree. Copyright (C) 2026 dip-playzzz. Licensed under the GNU
+General Public License v3.0 (see LICENSE).
+
+## Origins
+- **LeviMusic** (dip-playzzz): the direct base of this tree, including the
+  floating headphone button. LeviMusic itself stays a separate project.
+- **OfflineMusicPlayer V1.6.0** by TheRealBatu: LeviMusic's engine and UI are
+  derived from it. **Its license has not been confirmed.** Until it is,
+  distributing this tree under the GPLv3 may not be valid for those parts.
+  Confirm with the author, or replace the derived code, before releasing.
+
+## Planned dependencies (not yet included)
+- NewPipeExtractor (GPLv3): YouTube search and stream extraction.
+- LRCLIB: open synced-lyrics service (used over its public API).
+- Ideas and behavior studied from Metrolist and SimpMusic. No code from them is
+  included. If any is copied later, add the project, license and files here.
+
+## Bundled assets
+- Panel textures in `resources/` come from the LeviMusic tree.
+
+## Disclaimer
+Accessing YouTube Music or any streaming service through a third-party client
+may violate that service's terms. Users are responsible for complying with
+those terms and local copyright law. LeviTunes does not host any media.
+LeviTunes is not affiliated with or endorsed by Spotify, YouTube, Google,
+Mojang or Microsoft.
