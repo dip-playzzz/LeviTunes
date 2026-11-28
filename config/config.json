@@ -25,5 +25,9 @@
   "show_floating_button": true,
   "ui_button_x": 0,
   "ui_button_y": 0,
-  "ui_button_position_saved": false
+  "ui_button_position_saved": false,
+  "show_lyrics_overlay": false,
+  "ui_lyrics_x": 0,
+  "ui_lyrics_y": 0,
+  "ui_lyrics_position_saved": false
 }

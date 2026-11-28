@@ -246,6 +246,9 @@ void NativeMusicUi::initializeSettingsEntries() {
     setConfigEntry(mSettings[mSettingCount++], "show_floating_button",
                    "Show Floating Button", leviabi::ConfigType::Toggle,
                    mConfig->config().showFloatingButton ? "true" : "false");
+    setConfigEntry(mSettings[mSettingCount++], "show_lyrics_overlay",
+                   "Show Lyrics On Screen", leviabi::ConfigType::Toggle,
+                   mConfig->config().showLyricsOverlay ? "true" : "false");
     setConfigEntry(mSettings[mSettingCount++], "pause_playback",
                    "Pause Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
@@ -298,6 +301,7 @@ bool NativeMusicUi::touchThunk(int action, int pointerId, float x, float y) {
         return false;
     // The floating button sits on top of everything, so it sees touches first.
     if (self->handleButtonTouch(action, pointerId, x, y)) return true;
+    if (self->handleLyricsTouch(action, pointerId, x, y)) return true;
     if (__atomic_load_n(&self->mPanelShown, __ATOMIC_ACQUIRE) == 0 ||
         __atomic_load_n(&self->mVisible, __ATOMIC_ACQUIRE) == 0) return false;
 
@@ -392,6 +396,7 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
                 self->rescanLibraryPreservingState();
                 self->mPanelPositionValid = false;
                 self->mBtnPositionValid = false;
+                self->mLyrPositionValid = false;
                 if (__atomic_load_n(&self->mOpen,
                                     __ATOMIC_ACQUIRE) != 0)
                     self->renderUnlocked();
@@ -445,11 +450,16 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
                 if (__atomic_load_n(&self->mOpen, __ATOMIC_ACQUIRE) != 0 &&
                     __atomic_load_n(&self->mPanelShown,
                                     __ATOMIC_ACQUIRE) == 0 &&
-                    self->mConfig->config().showFloatingButton) {
-                    // Panel hidden: only the button's "playing" dot can change.
-                    const int btnSig = (self->mSnapshot.playing ? 1 : 0) |
-                                       (self->mSnapshot.paused ? 2 : 0) |
-                                       (self->mSnapshot.hasMedia ? 4 : 0);
+                    (self->mConfig->config().showFloatingButton ||
+                     self->lyricsWanted())) {
+                    // Panel hidden: only the button's "playing" dot and the
+                    // overlay's current lyric line can change.
+                    int btnSig = (self->mSnapshot.playing ? 1 : 0) |
+                                 (self->mSnapshot.paused ? 2 : 0) |
+                                 (self->mSnapshot.hasMedia ? 4 : 0);
+                    if (self->lyricsWanted())
+                        btnSig |= (self->mLyricsState << 3) |
+                                  ((self->currentLyricIndex() + 1) << 6);
                     if (btnSig != self->mLastBtnSig) {
                         self->mLastBtnSig = btnSig;
                         self->renderUnlocked();
@@ -1973,12 +1983,15 @@ void NativeMusicUi::renderUnlocked() {
     }
     if (!mPanelShown) {
         // Panel hidden: draw only the floating button (if enabled).
+        drawLyricsOverlay();
         drawFloatingButton();
         mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands,
                                  static_cast<usize>(mCommandCount));
         mVisible = 0;
         return;
     }
+    // Drawn first so the panel covers it when they overlap.
+    drawLyricsOverlay();
     if (mFilterDirty) rebuildVisibleIndex();
 
     float panelX{}, panelY{}, panelW{}, panelH{}, s{};
@@ -2596,7 +2609,7 @@ void NativeMusicUi::pollOnlineUnlocked() {
         }
     }
 
-    if (mShowLyrics) {
+    if (mShowLyrics || lyricsWanted()) {
         const int before = mLyricsState;
         const int countBefore = mLyricsCount;
         updateLyricsFetch();
@@ -2604,13 +2617,13 @@ void NativeMusicUi::pollOnlineUnlocked() {
         if (before != mLyricsState || countBefore != mLyricsCount) changed = true;
     }
 
-    if (changed && mOpen && mPanelShown) renderUnlocked();
+    if (changed && mOpen && (mPanelShown || lyricsWanted())) renderUnlocked();
 }
 
 // Starts a lyrics lookup when the lyrics view is open and the playing track
 // differs from the one the current lyrics belong to. Caller holds mUiBusy.
 void NativeMusicUi::updateLyricsFetch() {
-    if (!mShowLyrics) return;
+    if (!mShowLyrics && !lyricsWanted()) return;
     const char* key = mSnapshot.hasMedia ? mSnapshot.path : "";
     if (strcmp(key, mLyricsKey) == 0) return;
     // A freshly started online track: wait until its title/artist are known.
@@ -2949,10 +2962,154 @@ void NativeMusicUi::setPanelShownUnlocked(bool shown) {
 void NativeMusicUi::onFloatingButtonSettingChanged() {
     ScopedUiBusy guard(&mUiBusy, true);
     if (!mOpen) return;
+    mLastBtnSig = -1;
     // Without the button there would be no way to bring a hidden panel back.
     if (!mConfig->config().showFloatingButton && !mPanelShown) {
         setPanelShownUnlocked(true);
         return;
     }
     renderUnlocked();
+}
+
+// ---------------------------------------------------------------------------
+// On-screen lyrics overlay
+// ---------------------------------------------------------------------------
+
+bool NativeMusicUi::lyricsWanted() const {
+    return mOpen && mConfig && mConfig->config().showLyricsOverlay;
+}
+
+// Last line whose timestamp has been reached (with a small lookahead).
+int NativeMusicUi::currentLyricIndex() const {
+    int current = -1;
+    if (mLyricsState != ytclient::Done) return current;
+    for (int i = 0; i < mLyricsCount; ++i) {
+        if (mLyrics[i].timeMs <= mSnapshot.positionMs + 200) current = i;
+        else break;
+    }
+    return current;
+}
+
+void NativeMusicUi::calculateLyricsLayout(float& x, float& y, float& w,
+                                          float& h, float& s) {
+    const float screenW = static_cast<float>(mViewportWidth);
+    const float screenH = static_cast<float>(mViewportHeight);
+    s = clampFloat(mConfig->config().uiScalePercent / 100.0f, 0.5f, 1.4f);
+    w = minFloat(screenW * 0.62f, 1000.0f * s);
+    h = 52.0f * s;
+    if (!mLyrPositionValid) {
+        if (mConfig->config().uiLyricsPositionSaved) {
+            mLyrX = static_cast<float>(mConfig->config().uiLyricsX);
+            mLyrY = static_cast<float>(mConfig->config().uiLyricsY);
+        } else {
+            // Default: centred, just above the hearts/hotbar.
+            mLyrX = (screenW - w) * 0.5f;
+            mLyrY = screenH * 0.72f - h;
+        }
+        mLyrPositionValid = true;
+    }
+    mLyrX = clampFloat(mLyrX, 0.0f, maxFloat(0.0f, screenW - w));
+    mLyrY = clampFloat(mLyrY, 0.0f, maxFloat(0.0f, screenH - h));
+    x = mLyrX;
+    y = mLyrY;
+}
+
+void NativeMusicUi::drawLyricsOverlay() {
+    if (!lyricsWanted()) return;
+    float x{}, y{}, w{}, h{}, s{};
+    calculateLyricsLayout(x, y, w, h, s);
+    const bool editMode = mPanelShown != 0;
+    const bool dragging = mLyrPointerId >= 0;
+
+    const int current = currentLyricIndex();
+    const char* first = nullptr;
+    const char* second = nullptr;
+    const char* hint = nullptr;
+    if (mLyricsState == ytclient::Done && mLyricsCount > 0) {
+        if (current >= 0) first = mLyrics[current].text;
+        if (current + 1 < mLyricsCount) second = mLyrics[current + 1].text;
+    } else if (editMode) {
+        hint = !mSnapshot.hasMedia ? "Lyrics appear here"
+             : (mLyricsState == ytclient::Busy ||
+                mLyricsState == ytclient::Idle)
+                   ? "Loading lyrics..." : "No synced lyrics for this song";
+    }
+
+    if (editMode) {
+        // Faint frame so the draggable area is visible while arranging.
+        addRect(x, y, w, h, dragging ? 0x5052E3A4u : 0x30FFFFFFu, 8.0f * s);
+    }
+
+    const float cx = x + w * 0.5f;
+    const float curSize = maxFloat(12.0f, 20.0f * s);
+    const float nextSize = maxFloat(10.0f, 15.0f * s);
+    const u32 shadow = 0xC0000000u;
+    const u32 curColor = 0xFFFFFFFFu;
+    const u32 nextColor = 0x99FFFFFFu;
+    const float pad = 2.0f * s;
+    if (hint) {
+        addLyricLine(cx + 1.2f, y + pad + 1.2f, curSize, hint, w, shadow);
+        addLyricLine(cx, y + pad, curSize, hint, w, curColor);
+        return;
+    }
+    if (first) {
+        addLyricLine(cx + 1.2f, y + pad + 1.2f, curSize, first, w, shadow);
+        addLyricLine(cx, y + pad, curSize, first, w, curColor);
+    }
+    if (second) {
+        const float ny = y + pad + curSize + 6.0f * s;
+        addLyricLine(cx + 1.0f, ny + 1.0f, nextSize, second, w, shadow);
+        addLyricLine(cx, ny, nextSize, second, w, nextColor);
+    }
+}
+
+// Dragging is only possible while the panel is open, so the transparent
+// overlay never swallows taps meant for the game. The panel wins any overlap.
+bool NativeMusicUi::handleLyricsTouch(int action, int pointerId,
+                                      float x, float y) {
+    if (!mConfig || !mConfig->config().showLyricsOverlay) return false;
+    const bool isDown = action == 0 || action == 5;
+    if (!isDown && (mLyrPointerId < 0 ||
+                    (action != 3 && pointerId != mLyrPointerId)))
+        return false;
+    if (isDown && __atomic_load_n(&mPanelShown, __ATOMIC_ACQUIRE) == 0)
+        return false;
+
+    ScopedUiBusy guard(&mUiBusy, true);
+    if (!mOpen) return false;
+    float lx{}, ly{}, lw{}, lh{}, s{};
+    calculateLyricsLayout(lx, ly, lw, lh, s);
+
+    if (isDown) {
+        if (!mPanelShown || mLyrPointerId >= 0) return false;
+        if (x >= mPanelX && y >= mPanelY && x <= mPanelX + mPanelW &&
+            y <= mPanelY + mPanelH) return false;   // panel has priority
+        if (x < lx || y < ly || x > lx + lw || y > ly + lh) return false;
+        mLyrPointerId = pointerId;
+        mLyrDragOffX = x - lx;
+        mLyrDragOffY = y - ly;
+        renderUnlocked();
+        return true;
+    }
+    if (action == 3) {
+        mLyrPointerId = -1;
+        mConfig->saveLyricsPosition(static_cast<int>(mLyrX),
+                                    static_cast<int>(mLyrY), true);
+        renderUnlocked();
+        return false;
+    }
+    if (action == 2) {
+        mLyrX = x - mLyrDragOffX;
+        mLyrY = y - mLyrDragOffY;
+        renderUnlocked();
+        return true;
+    }
+    if (action == 1 || action == 6) {
+        mLyrPointerId = -1;
+        mConfig->saveLyricsPosition(static_cast<int>(mLyrX),
+                                    static_cast<int>(mLyrY), true);
+        renderUnlocked();
+        return true;
+    }
+    return true;
 }

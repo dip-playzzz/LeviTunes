@@ -87,6 +87,27 @@
       "type": "boolean",
       "default": false
     },
+    "show_lyrics_overlay": {
+      "description": "Show synced lyrics (current + next line) on the game screen above the hotbar.",
+      "type": "boolean",
+      "default": false
+    },
+    "ui_lyrics_x": {
+      "description": "Auto-saved lyrics overlay X position in screen pixels.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "ui_lyrics_y": {
+      "description": "Auto-saved lyrics overlay Y position in screen pixels.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "ui_lyrics_position_saved": {
+      "type": "boolean",
+      "default": false
+    },
     "ui_panel_x": {
       "description": "Auto-saved panel X position in screen pixels.",
       "type": "integer",

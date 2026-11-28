@@ -16,6 +16,7 @@ The C++ side calls it over JNI and gives the stream URL to the MediaPlayer.
 
 ## Phase 3: polish
 - Synced lyrics from LRCLIB (code written, needs on-device testing).
+- On-screen lyrics overlay above the hotbar (draggable, transparent; code written, needs on-device testing).
 - Queue, thumbnails, playlists.
 
 ## Phase 4: hardening

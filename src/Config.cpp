@@ -47,6 +47,10 @@ void ConfigManager::defaults() {
     mConfig.uiButtonX = 0;
     mConfig.uiButtonY = 0;
     mConfig.uiButtonPositionSaved = false;
+    mConfig.showLyricsOverlay = false;
+    mConfig.uiLyricsX = 0;
+    mConfig.uiLyricsY = 0;
+    mConfig.uiLyricsPositionSaved = false;
     // Songs imported with the in-game picker live here and are always scanned.
     // The launcher's own app-specific media folder needs no storage permission
     // and survives launcher updates; Google Files can also copy songs into it.
@@ -227,6 +231,14 @@ void ConfigManager::load() {
     if (mConfig.uiButtonY < 0) mConfig.uiButtonY = 0;
     mConfig.uiButtonPositionSaved = parseBoolean(
         json, "ui_button_position_saved", false);
+    mConfig.showLyricsOverlay = parseBoolean(
+        json, "show_lyrics_overlay", false);
+    mConfig.uiLyricsX = parseInteger(json, "ui_lyrics_x", mConfig.uiLyricsX);
+    mConfig.uiLyricsY = parseInteger(json, "ui_lyrics_y", mConfig.uiLyricsY);
+    if (mConfig.uiLyricsX < 0) mConfig.uiLyricsX = 0;
+    if (mConfig.uiLyricsY < 0) mConfig.uiLyricsY = 0;
+    mConfig.uiLyricsPositionSaved = parseBoolean(
+        json, "ui_lyrics_position_saved", false);
 
 }
 
@@ -268,7 +280,11 @@ void ConfigManager::writeConfig() {
                    "  \"show_floating_button\": %s,\n"
                    "  \"ui_button_x\": %d,\n"
                    "  \"ui_button_y\": %d,\n"
-                   "  \"ui_button_position_saved\": %s\n}\n",
+                   "  \"ui_button_position_saved\": %s,\n"
+                   "  \"show_lyrics_overlay\": %s,\n"
+                   "  \"ui_lyrics_x\": %d,\n"
+                   "  \"ui_lyrics_y\": %d,\n"
+                   "  \"ui_lyrics_position_saved\": %s\n}\n",
                    mConfig.selectedAudio, mConfig.maxTracks,
                    mConfig.uiWidth, mConfig.uiHeight, mConfig.volumePercent,
                    mConfig.uiOpacityPercent, mConfig.uiScalePercent,
@@ -281,7 +297,10 @@ void ConfigManager::writeConfig() {
                    mConfig.uiActivePlaylist,
                    mConfig.showFloatingButton ? "true" : "false",
                    mConfig.uiButtonX, mConfig.uiButtonY,
-                   mConfig.uiButtonPositionSaved ? "true" : "false");
+                   mConfig.uiButtonPositionSaved ? "true" : "false",
+                   mConfig.showLyricsOverlay ? "true" : "false",
+                   mConfig.uiLyricsX, mConfig.uiLyricsY,
+                   mConfig.uiLyricsPositionSaved ? "true" : "false");
     write(fd, json, static_cast<usize>(at));
     close(fd);
     rename(temp, mConfigPath);
@@ -370,6 +389,20 @@ void ConfigManager::saveButtonPosition(int buttonX, int buttonY,
     mConfig.uiButtonX = buttonX;
     mConfig.uiButtonY = buttonY;
     mConfig.uiButtonPositionSaved = positionSaved;
+    writeConfig();
+}
+
+void ConfigManager::setShowLyricsOverlay(bool enabled) {
+    mConfig.showLyricsOverlay = enabled;
+    writeConfig();
+}
+
+void ConfigManager::saveLyricsPosition(int x, int y, bool positionSaved) {
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    mConfig.uiLyricsX = x;
+    mConfig.uiLyricsY = y;
+    mConfig.uiLyricsPositionSaved = positionSaved;
     writeConfig();
 }
 

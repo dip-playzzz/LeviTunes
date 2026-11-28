@@ -53,6 +53,14 @@ private:
                            u32 color);
     void setPanelShownUnlocked(bool shown);
     void saveButtonPosition();
+    // On-screen lyrics overlay (above the hotbar, draggable while the panel
+    // is open so it never steals game taps).
+    bool handleLyricsTouch(int action, int pointerId, float x, float y);
+    void calculateLyricsLayout(float& x, float& y, float& w, float& h,
+                               float& scale);
+    void drawLyricsOverlay();
+    int currentLyricIndex() const;
+    bool lyricsWanted() const;
     // Online (YouTube Music) source.
     struct OnlineItem {
         char title[96];
@@ -223,6 +231,16 @@ private:
     bool mBtnPressed{};
     bool mBtnMoved{};
     int mLastBtnSig{-1};
+    // Lyrics overlay geometry / drag state.
+    float mLyrX{};
+    float mLyrY{};
+    float mLyrW{};
+    float mLyrH{};
+    float mLyrDragOffX{};
+    float mLyrDragOffY{};
+    volatile int mLyrPointerId{-1};
+    bool mLyrPositionValid{};
+    int mLastLyrSig{-1};
     // Online source state.
     bool mOnline{};
     OnlineItem mOnlineItems[ytclient::MaxResults]{};

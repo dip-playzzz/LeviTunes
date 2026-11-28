@@ -126,6 +126,14 @@ track's title and artist. Lines follow the playback position; if no synced
 lyrics exist the view says so. Search, the source chip or the sort/search chip
 take you back to the list. Lyrics need the online helper to be present.
 
+### Lyrics on the game screen
+Turn on **Show Lyrics On Screen** in the Mod Menu (off by default). The current
+line and a dimmed next line appear above the hotbar on a fully transparent
+background (text has a soft shadow for readability). To move it, open the
+player panel: the overlay shows a faint frame and can be dragged anywhere
+outside the panel; the position is remembered. While the panel is closed the
+overlay never captures touches, so it can't block the game.
+
 ## Credits
 See [NOTICE.md](NOTICE.md). The engine and UI derive from OfflineMusicPlayer by
 TheRealBatu (via LeviMusic).

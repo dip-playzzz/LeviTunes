@@ -32,6 +32,12 @@ struct LeviTunesConfig {
     int uiButtonX;
     int uiButtonY;
     bool uiButtonPositionSaved;
+
+    // Synced lyrics drawn on the game screen (above the hotbar).
+    bool showLyricsOverlay;
+    int uiLyricsX;
+    int uiLyricsY;
+    bool uiLyricsPositionSaved;
 };
 
 class ConfigManager {
@@ -51,6 +57,8 @@ public:
     void setShuffleEnabled(bool enabled);
     void setShowFloatingButton(bool enabled);
     void saveButtonPosition(int buttonX, int buttonY, bool positionSaved);
+    void setShowLyricsOverlay(bool enabled);
+    void saveLyricsPosition(int x, int y, bool positionSaved);
     void savePanelUiState(int panelX, int panelY, bool positionSaved,
                           const char* activePlaylist, int sortMode,
                           int page, int sourceOffset);
