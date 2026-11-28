@@ -16,11 +16,22 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+configurations {
+    patcher
+}
+
 dependencies {
+    // Only used at build time by tools/CompatPatcher.
+    patcher 'org.ow2.asm:asm:9.7'
     implementation "com.github.TeamNewPipe:NewPipeExtractor:${extractorVersion}"
 }
 
 tasks.register('copyDeps', Copy) {
     from configurations.runtimeClasspath
     into layout.buildDirectory.dir('deps')
+}
+
+tasks.register('copyPatcher', Copy) {
+    from configurations.patcher
+    into layout.buildDirectory.dir('patcher')
 }

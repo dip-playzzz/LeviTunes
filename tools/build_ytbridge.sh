@@ -30,10 +30,26 @@ D8="$(ls -d "$SDK"/build-tools/*/d8 2>/dev/null | sort -V | tail -n 1 || true)"
 [ -n "$JAR" ] || skip "no platform android.jar"
 [ -n "$D8" ] || skip "no d8"
 
-gradle -p "$ROOT/ytbridge" --no-daemon --console=plain jar copyDeps || skip "gradle build failed"
+gradle -p "$ROOT/ytbridge" --no-daemon --console=plain jar copyDeps copyPatcher || skip "gradle build failed"
 
-JARS="$(ls "$ROOT"/ytbridge/build/libs/*.jar "$ROOT"/ytbridge/build/deps/*.jar 2>/dev/null || true)"
-[ -n "$JARS" ] || skip "gradle produced no jars"
+RAW="$(ls "$ROOT"/ytbridge/build/libs/*.jar "$ROOT"/ytbridge/build/deps/*.jar 2>/dev/null || true)"
+[ -n "$RAW" ] || skip "gradle produced no jars"
+
+# Older Android versions lack a few Java library methods (API 33+) that
+# NewPipeExtractor calls, e.g. URLEncoder.encode(String, Charset); that shows
+# up as NoSuchMethodError. Redirect those calls to com.levitunes.yt.Compat.
+command -v java >/dev/null 2>&1 || skip "no java"
+ASMJAR="$(ls "$ROOT"/ytbridge/build/patcher/asm-*.jar 2>/dev/null | head -n 1 || true)"
+[ -n "$ASMJAR" ] || skip "asm not downloaded"
+PATCHBIN="$ROOT/ytbridge/build/patcher-classes"
+PATCHED="$ROOT/ytbridge/build/patched"
+rm -rf "$PATCHBIN" "$PATCHED"
+mkdir -p "$PATCHBIN" "$PATCHED"
+javac -cp "$ASMJAR" -d "$PATCHBIN" "$ROOT/tools/CompatPatcher.java" || skip "patcher compile failed"
+# shellcheck disable=SC2086
+java -cp "$ASMJAR:$PATCHBIN" CompatPatcher "$PATCHED" $RAW || skip "patcher failed"
+JARS="$(ls "$PATCHED"/*.jar 2>/dev/null || true)"
+[ -n "$JARS" ] || skip "patcher produced no jars"
 echo "dexing: $(echo "$JARS" | wc -l) jars"
 # shellcheck disable=SC2086
 "$D8" --release --min-api 26 --lib "$JAR" --output "$OUT" $JARS || skip "d8 failed"
