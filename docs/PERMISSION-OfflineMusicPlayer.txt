@@ -1,0 +1,36 @@
+OfflineMusicPlayer
+LICENSE PERMISSION
+==================
+
+Copyright holder: therealbaatu
+Permission granted to: Dip_playzzz
+Date: 28 November 2026
+
+1. GRANT OF PERMISSION
+
+I, therealbaatu, author of OfflineMusicPlayer, hereby grant
+Dip_playzzz non-exclusive permission to use, copy, modify,
+and redistribute my OfflineMusicPlayer code as part of
+LeviMusic and LeviTunes.
+
+2. GPLv3 AUTHORIZATION
+
+I expressly authorize Dip_playzzz to release and distribute
+LeviTunes, including the OfflineMusicPlayer code incorporated
+into it and modifications of that code, under the terms of
+the GNU General Public License, version 3 (GPLv3).
+
+Recipients of such a release may exercise the rights granted
+under GPLv3 in accordance with its terms.
+
+3. COPYRIGHT AND SCOPE
+
+This permission does not transfer ownership of the copyright
+in OfflineMusicPlayer or change the license of the original
+OfflineMusicPlayer project as a whole. It applies only to
+code for which I have the authority to grant permission.
+
+4. AUTHORIZATION
+
+~therealbaatu
+28 November 2026

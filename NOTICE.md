@@ -8,9 +8,12 @@ General Public License v3.0 (see LICENSE).
 - **LeviMusic** (dip-playzzz): the direct base of this tree, including the
   floating headphone button. LeviMusic itself stays a separate project.
 - **OfflineMusicPlayer V1.6.0** by TheRealBatu: LeviMusic's engine and UI are
-  derived from it. **Its license has not been confirmed.** Until it is,
-  distributing this tree under the GPLv3 may not be valid for those parts.
-  Confirm with the author, or replace the derived code, before releasing.
+  derived from it. The author granted written permission (28 November 2026)
+  to use, modify and redistribute his code in LeviMusic and LeviTunes and to
+  release LeviTunes under the GPLv3, see
+  [docs/PERMISSION-OfflineMusicPlayer.txt](docs/PERMISSION-OfflineMusicPlayer.txt).
+  The permission does not change the license of the original
+  OfflineMusicPlayer project.
 
 ## Dependencies
 - NewPipeExtractor (GPLv3): YouTube search and stream extraction. Built from

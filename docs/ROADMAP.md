@@ -24,5 +24,5 @@ The C++ side calls it over JNI and gives the stream URL to the MediaPlayer.
   a full release.
 
 ## Open items
-- Confirm the OfflineMusicPlayer license (see NOTICE.md).
+- OfflineMusicPlayer license: written permission received (docs/PERMISSION-OfflineMusicPlayer.txt); public confirmation by the author is optional.
 - Check the dex size and the JavaScript engine needed for signature decoding.
