@@ -8,6 +8,24 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BinaryOperator;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.stream.Collector;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Stand-ins for Java library methods that only exist on newer Android
@@ -51,5 +69,83 @@ public final class Compat {
             total += n;
         }
         return total;
+    }
+
+    // ---- java.util.stream / collections (Java 10-16, API 33+) ----
+
+    public static <T> Collector<T, ?, List<T>> toUnmodifiableList() {
+        return Collectors.collectingAndThen(Collectors.toList(),
+                Collections::unmodifiableList);
+    }
+
+    public static <T> Collector<T, ?, Set<T>> toUnmodifiableSet() {
+        return Collectors.collectingAndThen(Collectors.toSet(),
+                Collections::unmodifiableSet);
+    }
+
+    public static <T, K, U> Collector<T, ?, Map<K, U>> toUnmodifiableMap(
+            Function<? super T, ? extends K> key,
+            Function<? super T, ? extends U> value) {
+        return Collectors.collectingAndThen(Collectors.toMap(key, value),
+                Collections::unmodifiableMap);
+    }
+
+    public static <T, K, U> Collector<T, ?, Map<K, U>> toUnmodifiableMap(
+            Function<? super T, ? extends K> key,
+            Function<? super T, ? extends U> value,
+            BinaryOperator<U> merge) {
+        return Collectors.collectingAndThen(Collectors.toMap(key, value, merge),
+                Collections::unmodifiableMap);
+    }
+
+    public static <T> List<T> streamToList(Stream<T> stream) {
+        return Collections.unmodifiableList(
+                new ArrayList<>(stream.collect(Collectors.toList())));
+    }
+
+    public static <T> Stream<T> optionalStream(Optional<T> o) {
+        return o.isPresent() ? Stream.of(o.get()) : Stream.empty();
+    }
+
+    public static boolean optionalIsEmpty(Optional<?> o) {
+        return !o.isPresent();
+    }
+
+    public static <T> T optionalOrElseThrow(Optional<T> o) {
+        if (!o.isPresent()) throw new NoSuchElementException("No value present");
+        return o.get();
+    }
+
+    public static <T> T requireNonNullElse(T obj, T defaultObj) {
+        return obj != null ? obj : Objects.requireNonNull(defaultObj, "defaultObj");
+    }
+
+    public static <T> T requireNonNullElseGet(T obj, Supplier<? extends T> supplier) {
+        if (obj != null) return obj;
+        return Objects.requireNonNull(
+                Objects.requireNonNull(supplier, "supplier").get(), "supplier.get()");
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <E> List<E> listCopyOf(Collection<? extends E> c) {
+        return Collections.unmodifiableList(new ArrayList<E>(c));
+    }
+
+    public static <E> Set<E> setCopyOf(Collection<? extends E> c) {
+        return Collections.unmodifiableSet(new HashSet<E>(c));
+    }
+
+    public static <K, V> Map<K, V> mapCopyOf(Map<? extends K, ? extends V> m) {
+        return Collections.unmodifiableMap(new HashMap<K, V>(m));
+    }
+
+    public static <T> Predicate<T> predicateNot(Predicate<? super T> target) {
+        @SuppressWarnings("unchecked")
+        Predicate<T> p = (Predicate<T>) Objects.requireNonNull(target).negate();
+        return p;
+    }
+
+    public static boolean charSequenceIsEmpty(CharSequence cs) {
+        return cs.length() == 0;
     }
 }
