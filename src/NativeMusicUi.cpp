@@ -50,6 +50,7 @@ static constexpr int ControlMute = 17;
 static constexpr int ControlAllSource = 18;
 static constexpr int ControlSourceCycle = 19;
 static constexpr int ControlListArea = 20;
+static constexpr int ControlLyrics = 21;
 static constexpr int ControlSourceBase = 40;
 static constexpr int ControlRowBase = 100;
 
@@ -787,6 +788,7 @@ int NativeMusicUi::classifyControl(float x, float y, float panelX,
     const float listW = ListW * scale;
     const float listH = ListH * scale;
     if (hit(x, y, listX, listY, listW, listH)) {
+        if (mShowLyrics) return ControlListArea;
         const float rel = (y - listY) / scale + mScrollPx;
         const int index = static_cast<int>(rel / RowPitch);
         const float within = rel - static_cast<float>(index) * RowPitch;
@@ -796,6 +798,11 @@ int NativeMusicUi::classifyControl(float x, float y, float panelX,
             return ControlRowBase + index;
         return ControlListArea;
     }
+
+    // Song title / artwork area of the player strip opens the lyrics view.
+    if (hit(x, y, panelX + (PlayerX + 2.0f) * scale,
+            panelY + (PlayerY + 2.0f) * scale,
+            286.0f * scale, 48.0f * scale)) return ControlLyrics;
 
     static const int ids[5] = {ControlShuffle, ControlTrackPrev,
                                ControlPlayPause, ControlTrackNext,
@@ -1104,6 +1111,18 @@ bool NativeMusicUi::onText(const char* text, usize size) {
 }
 
 void NativeMusicUi::activateControl(int control) {
+    // Browsing/searching always leaves the lyrics view.
+    if (control == ControlSearch || control == ControlClearSearch ||
+        control == ControlSourceCycle || control == ControlAllSource ||
+        control == ControlSort || control == ControlRescan)
+        mShowLyrics = false;
+    if (control == ControlLyrics) {
+        mShowLyrics = !mShowLyrics;
+        if (mShowLyrics) updateLyricsFetch();
+        savePanelUiState();
+        renderUnlocked();
+        return;
+    }
     if (control == ControlRescan) {
         refreshUnlocked();
         return;
@@ -2129,7 +2148,8 @@ void NativeMusicUi::renderUnlocked() {
     const float viewBottom = listY + listH;
     int firstRow = static_cast<int>(mScrollPx / RowPitch);
     if (firstRow < 0) firstRow = 0;
-    for (int index = firstRow; index < (mOnline ? 0 : mVisibleCount); ++index) {
+    for (int index = firstRow;
+         index < ((mOnline || mShowLyrics) ? 0 : mVisibleCount); ++index) {
         const float top = listY + (static_cast<float>(index) * RowPitch -
                                    mScrollPx) * s;
         if (top >= viewBottom) break;
@@ -2180,7 +2200,8 @@ void NativeMusicUi::renderUnlocked() {
     }
 
     // Online results.
-    for (int index = firstRow; mOnline && index < mOnlineCount; ++index) {
+    for (int index = firstRow;
+         mOnline && !mShowLyrics && index < mOnlineCount; ++index) {
         const float top = listY + (static_cast<float>(index) * RowPitch -
                                    mScrollPx) * s;
         if (top >= viewBottom) break;
@@ -2230,7 +2251,37 @@ void NativeMusicUi::renderUnlocked() {
                     rowW - 60 * s, mutedC);
     }
 
-    if (mOnline && mOnlineCount == 0) {
+    if (mShowLyrics) {
+        const float lx = listX + listW * 0.5f;
+        const float lw = listW - 48 * s;
+        const float cy = listY + listH * 0.5f;
+        addText(listX + 14 * s, listY + 2 * s, smallFont, "LYRICS", mutedC);
+        const char* message = nullptr;
+        if (!mSnapshot.hasMedia) message = "Play a song to see its lyrics";
+        else if (mLyricsState == ytclient::Busy ||
+                 mLyricsState == ytclient::Idle) message = "Loading lyrics...";
+        else if (mLyricsCount == 0)
+            message = mLyricsMessage[0] ? mLyricsMessage : "No synced lyrics found";
+        if (message) {
+            addLyricLine(lx, cy - 10 * s, bodyFont + 2 * s, message, lw, softC);
+        } else {
+            int current = -1;
+            for (int i = 0; i < mLyricsCount; ++i) {
+                if (mLyrics[i].timeMs <= mSnapshot.positionMs + 200) current = i;
+                else break;
+            }
+            for (int offset = -2; offset <= 2; ++offset) {
+                const int index = current + offset;
+                if (index < 0 || index >= mLyricsCount) continue;
+                const bool now = offset == 0;
+                const float size = now ? bodyFont + 5 * s : bodyFont + 1 * s;
+                const u32 color = now ? accent
+                                      : (offset == -1 || offset == 1 ? softC : dimC);
+                addLyricLine(lx, cy + offset * 36 * s - size * 0.5f, size,
+                             mLyrics[index].text, lw, color);
+            }
+        }
+    } else if (mOnline && mOnlineCount == 0) {
         const char* headline = "Search YouTube Music";
         const char* detail = "Type a song or artist, then tap Search";
         if (mOnlineSearchState == ytclient::Busy) {
@@ -2250,7 +2301,7 @@ void NativeMusicUi::renderUnlocked() {
                         headline, softC);
         addTextFlow(listX + 24 * s, listY + 98 * s, smallFont, detail,
                     listW - 48 * s, mutedC);
-    } else if (!mOnline && mVisibleCount == 0) {
+    } else if (!mOnline && mVisibleCount == 0 && !mShowLyrics) {
         addTextCentered(listX, listY + 62 * s, listW, 30 * s, bodyFont + 2 * s,
                         mScanRunning ? "Scanning music folders..."
                                      : (mSearchText[0] ? "No matching songs"
@@ -2311,7 +2362,9 @@ void NativeMusicUi::renderUnlocked() {
     addTextFlow(stripX + 64 * s, stripY + 9 * s, bodyFont + 1 * s, songTitle,
                 226 * s, textC);
     addTextFlow(stripX + 64 * s, stripY + 31 * s, smallFont, artist,
-                226 * s, mutedC);
+                176 * s, mutedC);
+    addText(stripX + 246 * s, stripY + 33 * s, smallFont - 1 * s, "LYRICS",
+            mShowLyrics ? accent : dimC);
 
     // Transport controls.
     static const int controlIds[5] = {ControlShuffle, ControlTrackPrev,
@@ -2543,7 +2596,126 @@ void NativeMusicUi::pollOnlineUnlocked() {
         }
     }
 
+    if (mShowLyrics) {
+        const int before = mLyricsState;
+        const int countBefore = mLyricsCount;
+        updateLyricsFetch();
+        pollLyricsUnlocked();
+        if (before != mLyricsState || countBefore != mLyricsCount) changed = true;
+    }
+
     if (changed && mOpen && mPanelShown) renderUnlocked();
+}
+
+// Starts a lyrics lookup when the lyrics view is open and the playing track
+// differs from the one the current lyrics belong to. Caller holds mUiBusy.
+void NativeMusicUi::updateLyricsFetch() {
+    if (!mShowLyrics) return;
+    const char* key = mSnapshot.hasMedia ? mSnapshot.path : "";
+    if (strcmp(key, mLyricsKey) == 0) return;
+    // A freshly started online track: wait until its title/artist are known.
+    if (strncmp(key, "yt:", 3) == 0 && strcmp(key + 3, mOnlinePlay.id) != 0)
+        return;
+    snprintf(mLyricsKey, sizeof(mLyricsKey), "%s", key);
+    mLyricsCount = 0;
+    mLyricsState = ytclient::Idle;
+    mLyricsMessage[0] = 0;
+    if (!key[0]) return;
+
+    char artist[96]{};
+    char title[160]{};
+    int seconds = mSnapshot.durationMs > 0 ? mSnapshot.durationMs / 1000 : 0;
+    if (strncmp(key, "yt:", 3) == 0) {
+        snprintf(artist, sizeof(artist), "%s", mOnlinePlay.artist);
+        snprintf(title, sizeof(title), "%s", mOnlinePlay.title);
+        if (seconds <= 0) seconds = mOnlinePlay.seconds;
+    } else {
+        const MusicTrack* track =
+            mLibrary ? mLibrary->track(mLibrary->globalIndexForPath(key))
+                     : nullptr;
+        if (!track) {
+            mLyricsState = ytclient::Failed;
+            snprintf(mLyricsMessage, sizeof(mLyricsMessage),
+                     "Track not in library");
+            return;
+        }
+        snprintf(title, sizeof(title), "%s",
+                 track->title[0] ? track->title : track->name);
+        snprintf(artist, sizeof(artist), "%s", track->artist);
+    }
+    if (!ensureOnlineReady()) {
+        mLyricsState = ytclient::Failed;
+        snprintf(mLyricsMessage, sizeof(mLyricsMessage), "%s", mOnlineStatus);
+        return;
+    }
+    if (!ytclient::lyrics(artist, title, seconds)) {
+        mLyricsState = ytclient::Failed;
+        snprintf(mLyricsMessage, sizeof(mLyricsMessage),
+                 "Could not start the lyrics lookup");
+        return;
+    }
+    mLyricsState = ytclient::Busy;
+}
+
+void NativeMusicUi::pollLyricsUnlocked() {
+    if (mLyricsState != ytclient::Busy) return;
+    const ytclient::LyricsStatus st = ytclient::lyricsPoll();
+    if (st.state == ytclient::Busy) return;
+    if (st.state == ytclient::Done) {
+        int count = 0;
+        const int total = st.count < 400 ? st.count : 400;
+        for (int i = 0; i < total; ++i) {
+            LyricLine& line = mLyrics[count];
+            line.text[0] = 0;
+            if (ytclient::lyricLine(i, line.text, sizeof(line.text),
+                                    line.timeMs))
+                ++count;
+        }
+        mLyricsCount = count;
+        mLyricsState = ytclient::Done;
+        mLyricsMessage[0] = 0;
+        if (count == 0 &&
+            !ytclient::lyricsMessage(mLyricsMessage, sizeof(mLyricsMessage)))
+            snprintf(mLyricsMessage, sizeof(mLyricsMessage),
+                     "No synced lyrics found");
+    } else {
+        mLyricsCount = 0;
+        mLyricsState = ytclient::Failed;
+        if (!ytclient::lyricsMessage(mLyricsMessage, sizeof(mLyricsMessage)))
+            snprintf(mLyricsMessage, sizeof(mLyricsMessage),
+                     "Lyrics unavailable");
+    }
+}
+
+// Draws one lyric line centred on centerX. It is drawn word by word so the
+// rough width estimate can only shift whole words, never split one.
+void NativeMusicUi::addLyricLine(float centerX, float y, float size,
+                                 const char* text, float maxWidth, u32 color) {
+    if (!text || !*text) return;
+    char line[96]{};
+    snprintf(line, sizeof(line), "%s", text);
+    // Drop trailing words until it fits.
+    while (estimateTextWidth(line, size) > maxWidth) {
+        char* space = strrchr(line, ' ');
+        if (!space) break;
+        *space = 0;
+    }
+    const float spaceWidth = size * 0.30f;
+    float x = centerX - minFloat(estimateTextWidth(line, size), maxWidth) * 0.5f;
+    usize cursor = 0;
+    while (line[cursor]) {
+        while (line[cursor] == ' ') ++cursor;
+        char word[48]{};
+        usize n = 0;
+        while (line[cursor] && line[cursor] != ' ' && n + 1 < sizeof(word))
+            word[n++] = line[cursor++];
+        word[n] = 0;
+        if (!word[0]) break;
+        const float width = estimateTextWidth(word, size);
+        if (n > 22) addTextFlow(x, y, size, word, width + size, color);
+        else addText(x, y, size, word, color);
+        x += width + spaceWidth;
+    }
 }
 
 void NativeMusicUi::advanceOnline(int direction, bool fromCompletion) {

@@ -118,6 +118,14 @@ newest NewPipeExtractor release when search or playback stops working.
 Building it needs JDK 17, Gradle and internet access (the GitHub workflow
 sets this up); without them the mod still builds, minus the Online source.
 
+## Synced lyrics
+Tap the **song title or artwork** in the player strip (a small "LYRICS" label
+sits beside the artist) to swap the list for a lyrics view. Lyrics come from
+[LRCLIB](https://lrclib.net) and work for online and local tracks, using the
+track's title and artist. Lines follow the playback position; if no synced
+lyrics exist the view says so. Search, the source chip or the sort/search chip
+take you back to the list. Lyrics need the online helper to be present.
+
 ## Credits
 See [NOTICE.md](NOTICE.md). The engine and UI derive from OfflineMusicPlayer by
 TheRealBatu (via LeviMusic).

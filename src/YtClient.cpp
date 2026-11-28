@@ -11,7 +11,8 @@ namespace {
 jni::JClass gBridge{};
 jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
     gResultArtist{}, gResultId{}, gResultSeconds{}, gResolve{}, gStreamState{},
-    gStreamUrl{}, gStreamId{}, gError{};
+    gStreamUrl{}, gStreamId{}, gError{}, gLyrics{}, gLyricsState{},
+    gLyricsCount{}, gLyricTime{}, gLyricText{}, gLyricsMessage{};
 bool gReady{};
 
 bool step(jni::Env* env, const char* what, const void* value) {
@@ -194,10 +195,18 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     gStreamUrl = method("streamUrl", "()Ljava/lang/String;");
     gStreamId = method("streamId", "()Ljava/lang/String;");
     gError = method("error", "()Ljava/lang/String;");
+    gLyrics = method("lyrics", "(Ljava/lang/String;Ljava/lang/String;I)V");
+    gLyricsState = method("lyricsState", "()I");
+    gLyricsCount = method("lyricsCount", "()I");
+    gLyricTime = method("lyricTimeMs", "(I)I");
+    gLyricText = method("lyricText", "(I)Ljava/lang/String;");
+    gLyricsMessage = method("lyricsMessage", "()Ljava/lang/String;");
     const bool all = ping && gSearch && gSearchState && gResultCount &&
                      gResultTitle && gResultArtist && gResultId &&
                      gResultSeconds && gResolve && gStreamState && gStreamUrl &&
-                     gStreamId && gError;
+                     gStreamId && gError && gLyrics && gLyricsState &&
+                     gLyricsCount && gLyricTime && gLyricText &&
+                     gLyricsMessage;
     if (!step(env, "find YtBridge methods", all ? static_cast<const void*>(ping) : nullptr)) {
         setWhy(why, whyCapacity, "helper version mismatch"); return false;
     }
@@ -285,6 +294,53 @@ bool errorText(char* out, usize capacity) {
     jni::EnvScope scope(jni::javaVm());
     jni::Env* env = scope.get();
     return env && callString(env, gError, nullptr, out, capacity) && out[0];
+}
+
+bool lyrics(const char* artist, const char* title, int seconds) {
+    if (!gReady || !title || !title[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString a = jni::newStringUtf(env, artist ? artist : "");
+    jni::JString t = jni::newStringUtf(env, title);
+    jni::JValue args[3]{};
+    args[0].l = a;
+    args[1].l = t;
+    args[2].i = seconds;
+    jni::callStaticVoidMethodA(env, gBridge, gLyrics, args);
+    if (a) jni::deleteLocalRef(env, a);
+    if (t) jni::deleteLocalRef(env, t);
+    return !jni::checkAndClearException(env, "YtBridge.lyrics");
+}
+
+LyricsStatus lyricsPoll() {
+    LyricsStatus status{};
+    if (!gReady) return status;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return status;
+    status.state = callInt(env, gLyricsState, nullptr);
+    status.count = callInt(env, gLyricsCount, nullptr);
+    return status;
+}
+
+bool lyricLine(int index, char* text, usize textCap, int& timeMs) {
+    if (!gReady) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JValue arg{};
+    arg.i = index;
+    timeMs = callInt(env, gLyricTime, &arg);
+    callString(env, gLyricText, &arg, text, textCap);
+    return true;
+}
+
+bool lyricsMessage(char* out, usize capacity) {
+    if (!gReady) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env && callString(env, gLyricsMessage, nullptr, out, capacity) && out[0];
 }
 
 } // namespace ytclient

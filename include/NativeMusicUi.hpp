@@ -67,6 +67,15 @@ private:
     void pollOnlineUnlocked();
     void advanceOnline(int direction, bool fromCompletion);
     void setOnlineStatus(const char* text);
+    // Synced lyrics view (tap the song title in the player strip).
+    struct LyricLine {
+        int timeMs;
+        char text[96];
+    };
+    void updateLyricsFetch();
+    void pollLyricsUnlocked();
+    void addLyricLine(float centerX, float y, float size, const char* text,
+                      float maxWidth, u32 color);
     static void* onlinePlayThreadMain(void* self);
     void refreshViewport();
     void restorePanelUiState();
@@ -229,6 +238,13 @@ private:
     volatile int mOnlineThreadState{};   // 0 idle, 1 running, 2 ok, 3 failed
     char mOnlineThreadUrl[4096]{};
     char mOnlineThreadIdentity[40]{};
+    // Lyrics state.
+    bool mShowLyrics{};
+    char mLyricsKey[512]{};       // identity of the track the lyrics belong to
+    int mLyricsState{};           // ytclient::State
+    int mLyricsCount{};
+    LyricLine mLyrics[400]{};
+    char mLyricsMessage[96]{};
     float mDragOffsetX{};
     float mDragOffsetY{};
 

@@ -18,8 +18,10 @@ General Public License v3.0 (see LICENSE).
   dependencies (for example jsoup, Mozilla Rhino, protobuf, nanojson) under
   their own licenses, see their projects for details.
 
+- LRCLIB (https://lrclib.net): open synced-lyrics service, used over its
+  public API. Lyrics remain the property of their rights holders.
+
 ## Planned
-- LRCLIB: open synced-lyrics service (used over its public API).
 - Ideas and behavior studied from Metrolist and SimpMusic. No code from them is
   included. If any is copied later, add the project, license and files here.
 

@@ -15,7 +15,8 @@ The C++ side calls it over JNI and gives the stream URL to the MediaPlayer.
 - Search tab in the panel; play one track end to end, behind a Mod Menu toggle.
 
 ## Phase 3: polish
-- Queue, thumbnails, playlists, synced lyrics from LRCLIB.
+- Synced lyrics from LRCLIB (code written, needs on-device testing).
+- Queue, thumbnails, playlists.
 
 ## Phase 4: hardening
 - Clear errors when a stream is blocked; a way to update the extractor without

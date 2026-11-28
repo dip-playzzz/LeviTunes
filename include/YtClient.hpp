@@ -34,4 +34,14 @@ bool streamUrl(char* out, usize capacity);
 bool streamId(char* out, usize capacity);
 bool errorText(char* out, usize capacity);
 
+// Synced lyrics (LRCLIB).
+struct LyricsStatus {
+    int state;   // State
+    int count;
+};
+bool lyrics(const char* artist, const char* title, int seconds);
+LyricsStatus lyricsPoll();
+bool lyricLine(int index, char* text, usize textCap, int& timeMs);
+bool lyricsMessage(char* out, usize capacity);
+
 } // namespace ytclient
