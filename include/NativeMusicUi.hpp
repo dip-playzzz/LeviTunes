@@ -4,6 +4,7 @@
 #include "LeviAbi.hpp"
 #include "MediaMetadata.hpp"
 #include "MusicLibrary.hpp"
+#include "Playlists.hpp"
 #include "VanillaUiAssets.hpp"
 #include "YtClient.hpp"
 
@@ -62,12 +63,44 @@ private:
     int currentLyricIndex() const;
     bool lyricsWanted() const;
     // Online (YouTube Music) source.
+    // One row of the Online / Playlists list. `id` holds a YouTube video id
+    // (kind song), a local file path (kind local), or a URL (album / playlist).
     struct OnlineItem {
         char title[96];
         char artist[64];
-        char id[16];
-        int seconds;
+        char id[256];
+        int seconds;    // duration; track count for albums / playlists;
+                        // list index for kind OiPlaylistRow
+        int kind;       // OiSong, OiAlbum, OiYtList, OiPlaylistRow, OiLocal
     };
+    enum { OiSong = 0, OiAlbum = 1, OiYtList = 2, OiPlaylistRow = 4, OiLocal = 5 };
+    enum { ViewSearch = 0, ViewList = 1, ViewPlaylists = 2 };
+    // Playlists, favourites and the per-row "..." menu.
+    void buildPlaylistRows();
+    void showPlaylistsView();
+    void openStoredList(int index);
+    void openRemoteList(const char* link, const char* titleHint, int sourceIndex);
+    void saveBackState();
+    void leaveList();
+    void createPlaylistFromSearch();
+    void activateOnlineRow(int row);
+    bool startListItem(const OnlineItem& item);
+    bool itemMatchesPath(const OnlineItem& item, const char* path) const;
+    int listIndexOfPath(const char* path) const;
+    bool itemIsPlaying(const OnlineItem& item) const;
+    static bool looksLikeLink(const char* text);
+    playlists::Item toStoreItem(const OnlineItem& item) const;
+    bool rowItem(int row, OnlineItem& out) const;
+    void openMenuForRow(int row);
+    void buildMenu();
+    void closeMenu();
+    void activateMenu(int slot);
+    void menuGeometry(float panelX, float panelY, float panelH, float scale,
+                      float& x, float& y, float& w, float& h) const;
+    void toast(const char* text);
+    void drawRowMenuDots(float centerX, float rowTop, float scale, bool pressed,
+                         u32 color, u32 hoverColor);
+    void restartLocal(const char* path);
     int listCount() const { return mOnline ? mOnlineCount : mVisibleCount; }
     bool ensureOnlineReady();
     void submitOnlineSearch();
@@ -183,7 +216,7 @@ private:
     AndroidMediaPlayer::Snapshot mSnapshot{};
     float mSpectrum[24]{};
     int mVisibleIndices[MusicLibrary::MaxTracks]{};
-    char mSearchText[128]{};
+    char mSearchText[256]{};
     char mPlaybackSourcePath[512]{};
     int mVisibleCount{};
     int mCommandCount{};
@@ -243,6 +276,28 @@ private:
     int mLastLyrSig{-1};
     // Online source state.
     bool mOnline{};
+    int mOnlineView{};          // ViewSearch / ViewList / ViewPlaylists
+    int mOnlineFilter{};        // YouTube search: 0 songs, 1 albums, 2 playlists
+    int mListSource{-1};        // ViewList: stored playlist index, -1 = remote
+    char mListTitle[96]{};
+    OnlineItem mBackItems[20]{};
+    int mBackCount{};
+    int mBackView{};
+    float mBackScroll{};
+    playlists::Store mStore{};
+    bool mListContext{};        // local song playing from a list: next/prev follow it
+    long long mToastUntilMs{};
+    char mToast[72]{};
+    // "..." menu
+    bool mMenuOpen{};
+    int mMenuRow{};
+    int mMenuMode{};            // 0 actions, 1 choose playlist
+    int mMenuPage{};
+    OnlineItem mMenuItem{};
+    int mMenuCount{};
+    char mMenuLabel[8][44]{};
+    int mMenuAction[8]{};
+    int mMenuArg[8]{};
     OnlineItem mOnlineItems[ytclient::MaxResults]{};
     int mOnlineCount{};
     int mOnlineSearchState{};

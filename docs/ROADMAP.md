@@ -17,7 +17,8 @@ The C++ side calls it over JNI and gives the stream URL to the MediaPlayer.
 ## Phase 3: polish
 - Synced lyrics from LRCLIB (code written, needs on-device testing).
 - On-screen lyrics overlay above the hotbar (draggable, transparent; code written, needs on-device testing).
-- Queue, thumbnails, playlists.
+- Playlists, favourites, albums and YouTube playlists by link (1.4.1; code written, needs on-device testing).
+- Queue and thumbnails.
 
 ## Phase 4: hardening
 - Clear errors when a stream is blocked; a way to update the extractor without

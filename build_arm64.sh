@@ -27,7 +27,7 @@ rm -f "$OBJ"/*.o
 "$ROOT/tools/build_picker_dex.sh"
 
 COMMON="--target=$TARGET -std=c++20 -fPIC -fvisibility=hidden -ffreestanding -fno-exceptions -fno-rtti -fno-stack-protector -fno-builtin -mno-outline-atomics -nostdinc -I$ROOT/include -I$ROOT/build/gen"
-SOURCES="main FileLog FilePicker YtClient LeviTunesMod Compatibility LeviAbi JniBridge Config MusicLibrary AndroidMediaPlayer MediaMetadata NativeMusicUi ModMenuToggleHook ModMenuConfigHook VanillaUiAssets Cache"
+SOURCES="main FileLog FilePicker YtClient Playlists LeviTunesMod Compatibility LeviAbi JniBridge Config MusicLibrary AndroidMediaPlayer MediaMetadata NativeMusicUi ModMenuToggleHook ModMenuConfigHook VanillaUiAssets Cache"
 
 for name in $SOURCES; do
     # shellcheck disable=SC2086

@@ -1,6 +1,6 @@
 # LeviTunes
 
-> **Status: early development (1.3.4).** LeviTunes is the LeviMusic local
+> **Status: early development (1.4.1).** LeviTunes is the LeviMusic local
 > player plus a floating headphone button and an experimental **Online** source
 > (YouTube Music search and streaming, see below). Plans are in
 > [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
@@ -68,7 +68,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.3.4.levipack
+./package.sh          # -> LeviTunes_V1.4.1.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads
@@ -103,7 +103,7 @@ Last verified: build id `5790e73466e108098540d65efd7898e2c1a0490a`
 - `resources/ui/*.rgba` – panel textures (packed into the `.levipack`)
 
 ## Online source (experimental)
-Tap the source chip until it says **Online**, type a song or artist, then tap
+Tap the source chip until it says **YT Songs**, type a song or artist, then tap
 **Search** (or press Enter). Tap a result to stream it. Next/previous, shuffle
 and loop work on the result list. If something fails, the line under the title
 shows the reason. Streaming from YouTube may violate YouTube's terms of
@@ -117,6 +117,28 @@ The mod loads it at runtime. The extractor version is in
 newest NewPipeExtractor release when search or playback stops working.
 Building it needs JDK 17, Gradle and internet access (the GitHub workflow
 sets this up); without them the mod still builds, minus the Online source.
+
+## Playlists, favourites and albums
+The source chip cycles: All music, your folders, **YT Songs**, **YT Albums**,
+**YT Lists** (YouTube playlists), **Playlists**.
+
+- Every song row has a **...** button on its right. It opens a small menu:
+  add or remove a favourite, add the song to one of your playlists (or a new
+  one), show more from the same artist, or remove it from the playlist you are
+  viewing. It works for local songs and online songs.
+- **Playlists** tab: type a name in the search box and tap **Create**. Tap a
+  playlist to open it, **Back** to leave. The **...** button on a playlist
+  renames it (type the new name in the search box first) or deletes it (tap
+  twice). **Favourites** is built in and cannot be deleted. Playlists may mix
+  local and online songs and are saved in `playlists.tsv` in the mod folder.
+- **YouTube playlist by link:** paste a YouTube or YouTube Music playlist link
+  into the search box. On **Playlists** tap **Create** to keep it as a *live*
+  playlist: only the link is saved and the songs are fetched each time you open
+  it, so it follows changes on YouTube. In any YouTube tab, pressing Search
+  with a link opens the playlist without saving it. Up to 200 songs are loaded.
+- **Albums:** use the **YT Albums** chip, search, and tap an album to see its
+  tracks. Albums and YouTube playlists also have a **...** menu with
+  "Save as live playlist".
 
 ## Synced lyrics
 Tap the **song title or artwork** in the player strip (a small "LYRICS" label

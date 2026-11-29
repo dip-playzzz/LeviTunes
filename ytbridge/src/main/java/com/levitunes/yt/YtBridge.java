@@ -19,6 +19,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import org.schabi.newpipe.extractor.InfoItem;
+import org.schabi.newpipe.extractor.ListExtractor;
+import org.schabi.newpipe.extractor.Page;
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo;
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.downloader.Downloader;
@@ -42,6 +46,8 @@ import org.schabi.newpipe.extractor.MediaFormat;
 public final class YtBridge {
     public static final int IDLE = 0, BUSY = 1, DONE = 2, ERROR = 3;
     private static final int MAX_RESULTS = 20;
+    private static final int MAX_LIST_ITEMS = 200;
+    public static final int KIND_SONG = 0, KIND_ALBUM = 1, KIND_PLAYLIST = 2;
     private static final String USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0";
 
@@ -55,14 +61,17 @@ public final class YtBridge {
     private static boolean initialised;
 
     private static final class Item {
+        // id: YouTube video id for songs, a URL for albums / playlists.
         String title = "", artist = "", id = "";
-        int seconds;
+        int seconds;        // songs: duration; albums / playlists: track count
+        int kind;           // KIND_*
     }
 
     // search state
     private static volatile int searchState = IDLE;
     private static volatile int searchGen;
     private static volatile List<Item> results = Collections.emptyList();
+    private static volatile String listTitle = "";
     // stream state
     private static volatile int streamState = IDLE;
     private static volatile int streamGen;
@@ -77,16 +86,27 @@ public final class YtBridge {
 
     // ---- search -----------------------------------------------------------
 
-    public static void search(final String query) {
+    public static void search(final String query) { searchEx(query, 0); }
+
+    /** filter: 0 = songs, 1 = albums, 2 = playlists. */
+    public static void searchEx(final String query, final int filter) {
         final int gen = ++searchGen;
         searchState = BUSY;
         error = "";
+        listTitle = "";
         POOL.execute(() -> {
             try {
                 ensureInit();
-                List<Item> found = runSearch(query, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS);
-                if (found.isEmpty())
-                    found = runSearch(query, YoutubeSearchQueryHandlerFactory.VIDEOS);
+                List<Item> found;
+                if (filter == 1) {
+                    found = runSearch(query, YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS, KIND_ALBUM);
+                } else if (filter == 2) {
+                    found = runSearch(query, YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS, KIND_PLAYLIST);
+                } else {
+                    found = runSearch(query, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS, KIND_SONG);
+                    if (found.isEmpty())
+                        found = runSearch(query, YoutubeSearchQueryHandlerFactory.VIDEOS, KIND_SONG);
+                }
                 if (gen != searchGen) return;
                 results = found;
                 searchState = DONE;
@@ -98,27 +118,123 @@ public final class YtBridge {
         });
     }
 
-    private static List<Item> runSearch(String query, String filter) throws Exception {
+    private static List<Item> runSearch(String query, String filter, int kind) throws Exception {
         SearchExtractor extractor = ServiceList.YouTube.getSearchExtractor(
                 query, Collections.singletonList(filter), "");
         extractor.fetchPage();
         List<InfoItem> items = extractor.getInitialPage().getItems();
         List<Item> out = new ArrayList<>();
         for (InfoItem info : items) {
-            if (!(info instanceof StreamInfoItem)) continue;
-            StreamInfoItem stream = (StreamInfoItem) info;
-            String id = videoId(stream.getUrl());
-            if (id.isEmpty()) continue;
             Item item = new Item();
-            item.id = id;
-            item.title = clean(stream.getName(), 90);
-            item.artist = clean(stream.getUploaderName(), 60);
-            long d = stream.getDuration();
-            item.seconds = d > 0 && d < 86400 ? (int) d : 0;
+            item.kind = kind;
+            if (kind == KIND_SONG) {
+                if (!(info instanceof StreamInfoItem)) continue;
+                StreamInfoItem stream = (StreamInfoItem) info;
+                String id = videoId(stream.getUrl());
+                if (id.isEmpty()) continue;
+                item.id = id;
+                item.title = clean(stream.getName(), 90);
+                item.artist = clean(stream.getUploaderName(), 60);
+                long d = stream.getDuration();
+                item.seconds = d > 0 && d < 86400 ? (int) d : 0;
+            } else {
+                if (!(info instanceof PlaylistInfoItem)) continue;
+                PlaylistInfoItem list = (PlaylistInfoItem) info;
+                String url = list.getUrl();
+                if (url == null || url.isEmpty() || url.length() > 200) continue;
+                item.id = url;
+                item.title = clean(list.getName(), 90);
+                item.artist = clean(list.getUploaderName(), 60);
+                long n = list.getStreamCount();
+                item.seconds = n > 0 && n < 100000 ? (int) n : 0;
+            }
             out.add(item);
             if (out.size() >= MAX_RESULTS) break;
         }
         return out;
+    }
+
+    // ---- albums / playlists by link ---------------------------------------
+
+    /**
+     * Loads the tracks of a YouTube / YouTube Music playlist or album. Accepts a
+     * playlist link, a watch link carrying list=..., a music.youtube.com browse
+     * link, or a bare playlist id. Up to MAX_LIST_ITEMS tracks.
+     */
+    public static void openList(final String link) {
+        final int gen = ++searchGen;
+        searchState = BUSY;
+        error = "";
+        listTitle = "";
+        POOL.execute(() -> {
+            try {
+                ensureInit();
+                String url = normalizeListUrl(link);
+                PlaylistInfo info = PlaylistInfo.getInfo(url);
+                List<Item> out = new ArrayList<>();
+                String fallbackArtist = clean(info.getUploaderName(), 60);
+                addTracks(out, info.getRelatedItems(), fallbackArtist);
+                try {
+                    // Later pages are best effort: keep what loaded so far if one fails.
+                    Page next = info.getNextPage();
+                    int guard = 0;
+                    while (next != null && out.size() < MAX_LIST_ITEMS && guard++ < 12) {
+                        ListExtractor.InfoItemsPage<StreamInfoItem> page =
+                                PlaylistInfo.getMoreItems(ServiceList.YouTube, url, next);
+                        addTracks(out, page.getItems(), fallbackArtist);
+                        next = page.getNextPage();
+                    }
+                } catch (Throwable ignored) {
+                    // partial list
+                }
+                if (gen != searchGen) return;
+                listTitle = clean(info.getName(), 60);
+                results = out;
+                if (out.isEmpty()) error = "This playlist has no playable songs";
+                searchState = out.isEmpty() ? ERROR : DONE;
+            } catch (Throwable t) {
+                if (gen != searchGen) return;
+                error = describe(t);
+                searchState = ERROR;
+            }
+        });
+    }
+
+    private static void addTracks(List<Item> out, List<StreamInfoItem> items, String fallbackArtist) {
+        if (items == null) return;
+        for (StreamInfoItem stream : items) {
+            if (out.size() >= MAX_LIST_ITEMS) return;
+            String id = videoId(stream.getUrl());
+            if (id.isEmpty()) continue;
+            Item item = new Item();
+            item.kind = KIND_SONG;
+            item.id = id;
+            item.title = clean(stream.getName(), 90);
+            String artist = clean(stream.getUploaderName(), 60);
+            item.artist = artist.isEmpty() ? fallbackArtist : artist;
+            long d = stream.getDuration();
+            item.seconds = d > 0 && d < 86400 ? (int) d : 0;
+            out.add(item);
+        }
+    }
+
+    private static String normalizeListUrl(String link) {
+        String s = link == null ? "" : link.trim();
+        int at = s.indexOf("list=");
+        if (at >= 0) {
+            int end = at + 5;
+            while (end < s.length()) {
+                char c = s.charAt(end);
+                if (Character.isLetterOrDigit(c) || c == '_' || c == '-') end++;
+                else break;
+            }
+            String id = s.substring(at + 5, end);
+            if (!id.isEmpty()) return "https://www.youtube.com/playlist?list=" + id;
+        }
+        if (s.startsWith("http")) return s;     // e.g. a music.youtube.com browse link
+        if (!s.isEmpty() && s.indexOf(' ') < 0 && s.indexOf('/') < 0)
+            return "https://www.youtube.com/playlist?list=" + s;
+        return s;
     }
 
     public static int searchState() { return searchState; }
@@ -127,6 +243,8 @@ public final class YtBridge {
     public static String resultArtist(int i) { Item it = item(i); return it == null ? "" : it.artist; }
     public static String resultId(int i) { Item it = item(i); return it == null ? "" : it.id; }
     public static int resultSeconds(int i) { Item it = item(i); return it == null ? 0 : it.seconds; }
+    public static int resultKind(int i) { Item it = item(i); return it == null ? 0 : it.kind; }
+    public static String listTitle() { return listTitle; }
 
     private static Item item(int i) {
         List<Item> list = results;

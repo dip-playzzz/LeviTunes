@@ -12,7 +12,8 @@ jni::JClass gBridge{};
 jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
     gResultArtist{}, gResultId{}, gResultSeconds{}, gResolve{}, gStreamState{},
     gStreamUrl{}, gStreamId{}, gError{}, gLyrics{}, gLyricsState{},
-    gLyricsCount{}, gLyricTime{}, gLyricText{}, gLyricsMessage{};
+    gLyricsCount{}, gLyricTime{}, gLyricText{}, gLyricsMessage{}, gSearchEx{},
+    gOpenList{}, gResultKind{}, gListTitle{};
 bool gReady{};
 
 bool step(jni::Env* env, const char* what, const void* value) {
@@ -184,6 +185,10 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     };
     jni::JMethodId ping = method("ping", "()Z");
     gSearch = method("search", "(Ljava/lang/String;)V");
+    gSearchEx = method("searchEx", "(Ljava/lang/String;I)V");
+    gOpenList = method("openList", "(Ljava/lang/String;)V");
+    gResultKind = method("resultKind", "(I)I");
+    gListTitle = method("listTitle", "()Ljava/lang/String;");
     gSearchState = method("searchState", "()I");
     gResultCount = method("resultCount", "()I");
     gResultTitle = method("resultTitle", "(I)Ljava/lang/String;");
@@ -206,7 +211,8 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
                      gResultSeconds && gResolve && gStreamState && gStreamUrl &&
                      gStreamId && gError && gLyrics && gLyricsState &&
                      gLyricsCount && gLyricTime && gLyricText &&
-                     gLyricsMessage;
+                     gLyricsMessage && gSearchEx && gOpenList &&
+                     gResultKind && gListTitle;
     if (!step(env, "find YtBridge methods", all ? static_cast<const void*>(ping) : nullptr)) {
         setWhy(why, whyCapacity, "helper version mismatch"); return false;
     }
@@ -221,17 +227,38 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     return true;
 }
 
-bool search(const char* query) {
+bool search(const char* query, int filter) {
     if (!gReady || !query || !query[0]) return false;
     jni::EnvScope scope(jni::javaVm());
     jni::Env* env = scope.get();
     if (!env) return false;
     jni::JString text = jni::newStringUtf(env, query);
+    jni::JValue args[2]{};
+    args[0].l = text;
+    args[1].i = filter;
+    jni::callStaticVoidMethodA(env, gBridge, gSearchEx, args);
+    if (text) jni::deleteLocalRef(env, text);
+    return !jni::checkAndClearException(env, "YtBridge.searchEx");
+}
+
+bool openList(const char* link) {
+    if (!gReady || !link || !link[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString text = jni::newStringUtf(env, link);
     jni::JValue arg{};
     arg.l = text;
-    jni::callStaticVoidMethodA(env, gBridge, gSearch, &arg);
+    jni::callStaticVoidMethodA(env, gBridge, gOpenList, &arg);
     if (text) jni::deleteLocalRef(env, text);
-    return !jni::checkAndClearException(env, "YtBridge.search");
+    return !jni::checkAndClearException(env, "YtBridge.openList");
+}
+
+bool listTitle(char* out, usize capacity) {
+    if (!gReady) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env && callString(env, gListTitle, nullptr, out, capacity) && out[0];
 }
 
 bool resolve(const char* videoId) {
@@ -261,7 +288,7 @@ Status poll() {
 }
 
 bool result(int index, char* title, usize titleCap, char* artist,
-            usize artistCap, char* id, usize idCap, int& seconds) {
+            usize artistCap, char* id, usize idCap, int& seconds, int& kind) {
     if (!gReady) return false;
     jni::EnvScope scope(jni::javaVm());
     jni::Env* env = scope.get();
@@ -272,6 +299,7 @@ bool result(int index, char* title, usize titleCap, char* artist,
                     callString(env, gResultArtist, &arg, artist, artistCap) &&
                     callString(env, gResultId, &arg, id, idCap);
     seconds = callInt(env, gResultSeconds, &arg);
+    kind = callInt(env, gResultKind, &arg);
     return ok && id[0] != 0;
 }
 
