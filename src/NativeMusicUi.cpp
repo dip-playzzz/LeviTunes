@@ -2715,7 +2715,14 @@ void NativeMusicUi::pollOnlineUnlocked() {
             mOnlineStatus[0] = 0;
             mPlayer->snapshot(mSnapshot);
         } else {
-            setOnlineStatus("Could not play this track (stream refused)");
+            char note[96]{};
+            if (ytclient::errorText(note, sizeof(note)) && note[0]) {
+                char text[160]{};
+                snprintf(text, sizeof(text), "Could not play this track: %s", note);
+                setOnlineStatus(text);
+            } else {
+                setOnlineStatus("Could not play this track (stream refused)");
+            }
             mCompletionHandled = true;   // do not auto-advance on a failure
         }
         mOnlinePendingActive = false;

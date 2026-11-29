@@ -263,18 +263,43 @@ public final class YtBridge {
             try {
                 ensureInit();
                 StreamInfo info = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + id);
-                AudioStream best = null;
+                // Best candidates first: AAC/M4A, then higher bitrate.
+                List<AudioStream> candidates = new ArrayList<>();
                 for (AudioStream s : info.getAudioStreams()) {
                     if (!s.isUrl()) continue;
-                    if (best == null || better(s, best)) best = s;
+                    int at = candidates.size();
+                    while (at > 0 && better(s, candidates.get(at - 1))) --at;
+                    candidates.add(at, s);
                 }
                 if (gen != streamGen) return;
-                if (best == null) {
+                if (candidates.isEmpty()) {
                     error = "No playable audio stream";
                     streamState = ERROR;
                     return;
                 }
-                streamUrl = best.getContent();
+                // Check that a stream is actually downloadable before handing it
+                // to the player; the first failure is kept to explain a refusal.
+                String firstProblem = "";
+                boolean allNetwork = true;
+                String chosen = null;
+                for (int i = 0; i < candidates.size() && i < 4 && chosen == null; ++i) {
+                    String url = candidates.get(i).getContent();
+                    String problem = probe(url);
+                    if (problem.isEmpty()) chosen = url;
+                    else {
+                        if (firstProblem.isEmpty()) firstProblem = problem;
+                        if (!problem.startsWith("network")) allNetwork = false;
+                    }
+                }
+                if (gen != streamGen) return;
+                if (chosen == null) {
+                    // Try the best one anyway; the note explains a failure.
+                    chosen = candidates.get(0).getContent();
+                    error = allNetwork
+                            ? "cannot reach YouTube's servers (" + firstProblem + ")"
+                            : "YouTube refused the stream (" + firstProblem + ")";
+                }
+                streamUrl = chosen;
                 streamState = DONE;
             } catch (Throwable t) {
                 if (gen != streamGen) return;
@@ -282,6 +307,26 @@ public final class YtBridge {
                 streamState = ERROR;
             }
         });
+    }
+
+    /** Returns "" when the first bytes of the stream can be fetched, else a reason. */
+    private static String probe(String url) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("Range", "bytes=0-1");
+            c.setRequestProperty("User-Agent", USER_AGENT);
+            int code = c.getResponseCode();
+            return code == 200 || code == 206 ? "" : "HTTP " + code;
+        } catch (Throwable t) {
+            return "network: " + describe(t);
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     // MediaPlayer handles AAC/M4A reliably; WebM/Opus only as a fallback.
