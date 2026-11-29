@@ -20,6 +20,9 @@ cp "$ROOT/resources/ui/"*.rgba "$ROOT/resources/ui/assets.json" "$DIST/$MOD_ID/r
 if ls "$ROOT/build/ytbridge/"classes*.dex >/dev/null 2>&1; then
   mkdir -p "$DIST/$MOD_ID/ytbridge"
   cp "$ROOT/build/ytbridge/"classes*.dex "$DIST/$MOD_ID/ytbridge/"
+  # Tells the mod how many dex files belong to this build (old installs may
+  # leave extra classesN.dex files behind).
+  ls "$ROOT/build/ytbridge/"classes*.dex | wc -l | tr -d ' ' > "$DIST/$MOD_ID/ytbridge/dexcount.txt"
 fi
 # Manifest last so LeviLaunchroid's directory observer never sees a manifest
 # whose entry library is still being installed.
@@ -34,6 +37,7 @@ rm -f "$OUT"
   for f in "$MOD_ID"/resources/ui/*.rgba; do zip -q "$OUT" "$f"; done
   zip -q "$OUT" "$MOD_ID/resources/ui/assets.json"
   for f in "$MOD_ID"/ytbridge/classes*.dex; do [ -f "$f" ] && zip -q "$OUT" "$f"; done
+  [ -f "$MOD_ID/ytbridge/dexcount.txt" ] && zip -q "$OUT" "$MOD_ID/ytbridge/dexcount.txt"
   zip -q "$OUT" "$MOD_ID/manifest.json"
 )
 echo "$OUT"

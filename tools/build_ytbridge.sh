@@ -32,7 +32,10 @@ D8="$(ls -d "$SDK"/build-tools/*/d8 2>/dev/null | sort -V | tail -n 1 || true)"
 
 gradle -p "$ROOT/ytbridge" --no-daemon --console=plain jar copyDeps copyPatcher || skip "gradle build failed"
 
-RAW="$(ls "$ROOT"/ytbridge/build/libs/*.jar "$ROOT"/ytbridge/build/deps/*.jar 2>/dev/null || true)"
+# The helper's own jar goes first so its classes land in classes.dex.
+RAW="$(ls "$ROOT"/ytbridge/build/libs/*.jar 2>/dev/null || true)
+$(ls "$ROOT"/ytbridge/build/deps/*.jar 2>/dev/null || true)"
+RAW="$(echo "$RAW" | sed '/^$/d')"
 [ -n "$RAW" ] || skip "gradle produced no jars"
 
 # Older Android versions lack a few Java library methods (API 33+) that
@@ -51,7 +54,9 @@ APIARGS=""
 [ -n "$APIV" ] && APIARGS="--api-versions $APIV --max-api 30"
 # shellcheck disable=SC2086
 java -cp "$ASMJAR:$PATCHBIN" CompatPatcher $APIARGS "$PATCHED" $RAW | tee "$OUT/compat-report.txt" || skip "patcher failed"
-JARS="$(ls "$PATCHED"/*.jar 2>/dev/null || true)"
+JARS=""
+for j in $RAW; do JARS="$JARS $PATCHED/$(basename "$j")"; done
+JARS="$(echo "$JARS" | tr ' ' '\n' | sed '/^$/d')"
 [ -n "$JARS" ] || skip "patcher produced no jars"
 echo "dexing: $(echo "$JARS" | wc -l) jars"
 # shellcheck disable=SC2086

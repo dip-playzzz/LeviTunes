@@ -2638,6 +2638,13 @@ void NativeMusicUi::submitOnlineSearch() {
         return;
     }
     if (!ensureOnlineReady()) return;
+    if ((mOnlineFilter != 0 || looksLikeLink(mSearchText)) &&
+        !ytclient::hasListSupport()) {
+        setOnlineStatus("Helper files are outdated: reinstall the .levipack");
+        mOnlineSearchState = ytclient::Failed;
+        mOnlineCount = 0;
+        return;
+    }
     if (looksLikeLink(mSearchText)) {
         openRemoteList(mSearchText, "", -1);
         return;
@@ -3145,6 +3152,11 @@ void NativeMusicUi::openRemoteList(const char* link, const char* titleHint,
                                    int sourceIndex) {
     if (!link || !link[0]) return;
     if (!ensureOnlineReady()) return;
+    if (!ytclient::hasListSupport()) {
+        setOnlineStatus("Helper files are outdated: reinstall the .levipack");
+        toast("Helper files are outdated: reinstall the .levipack");
+        return;
+    }
     saveBackState();
     mOnlineView = ViewList;
     mListSource = sourceIndex;

@@ -30,6 +30,9 @@ bool init(const char* modRoot, char* why, usize whyCapacity);
 bool isReady();
 // filter: 0 songs, 1 albums, 2 playlists.
 bool search(const char* query, int filter = 0);
+// False when the installed helper files are older than the mod (no albums /
+// playlists); songs still work.
+bool hasListSupport();
 // Loads the tracks of a playlist / album from a link or id.
 bool openList(const char* link);
 bool listTitle(char* out, usize capacity);

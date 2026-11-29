@@ -15,6 +15,7 @@ jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
     gLyricsCount{}, gLyricTime{}, gLyricText{}, gLyricsMessage{}, gSearchEx{},
     gOpenList{}, gResultKind{}, gListTitle{};
 bool gReady{};
+bool gHasLists{};   // helper knows albums / playlists (YtBridge.searchEx etc.)
 
 bool step(jni::Env* env, const char* what, const void* value) {
     if (value && !jni::checkAndClearException(env, what)) return true;
@@ -76,6 +77,7 @@ int callInt(jni::Env* env, jni::JMethodId method, const jni::JValue* args) {
 } // namespace
 
 bool isReady() { return gReady; }
+bool hasListSupport() { return gReady && gHasLists; }
 
 bool init(const char* modRoot, char* why, usize whyCapacity) {
     if (gReady) return true;
@@ -90,7 +92,23 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     unsigned char* data[8]{};
     long sizes[8]{};
     int count = 0;
-    for (int i = 1; i <= 8; ++i) {
+    // dexcount.txt (written at packaging time) lists how many dex files belong
+    // to this build, so leftovers of an older install are never loaded.
+    int maxDex = 8;
+    {
+        char countPath[640];
+        snprintf(countPath, sizeof(countPath), "%s/ytbridge/dexcount.txt", modRoot);
+        unsigned char* text = nullptr;
+        const long size = readFile(countPath, &text);
+        if (size > 0 && text) {
+            int value = 0;
+            for (long i = 0; i < size && i < 4 && text[i] >= '0' && text[i] <= '9'; ++i)
+                value = value * 10 + (text[i] - '0');
+            if (value >= 1 && value <= 8) maxDex = value;
+        }
+        if (text) free(text);
+    }
+    for (int i = 1; i <= maxDex; ++i) {
         char path[640];
         if (i == 1) snprintf(path, sizeof(path), "%s/ytbridge/classes.dex", modRoot);
         else snprintf(path, sizeof(path), "%s/ytbridge/classes%d.dex", modRoot, i);
@@ -180,8 +198,12 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
         setWhy(why, whyCapacity, "JNI error (pin)"); return false;
     }
 
+    // A missing method leaves a NoSuchMethodError pending; it must be cleared
+    // before the next JNI call or the VM aborts the whole game.
     auto method = [&](const char* name, const char* signature) {
-        return jni::getStaticMethodId(env, bridgeGlobal, name, signature);
+        jni::JMethodId id = jni::getStaticMethodId(env, bridgeGlobal, name, signature);
+        if (jni::checkAndClearException(env, name)) return static_cast<jni::JMethodId>(nullptr);
+        return id;
     };
     jni::JMethodId ping = method("ping", "()Z");
     gSearch = method("search", "(Ljava/lang/String;)V");
@@ -211,8 +233,12 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
                      gResultSeconds && gResolve && gStreamState && gStreamUrl &&
                      gStreamId && gError && gLyrics && gLyricsState &&
                      gLyricsCount && gLyricTime && gLyricText &&
-                     gLyricsMessage && gSearchEx && gOpenList &&
-                     gResultKind && gListTitle;
+                     gLyricsMessage;
+    // Albums / playlists need a newer helper; an older one still searches songs.
+    gHasLists = gSearchEx && gOpenList && gResultKind && gListTitle;
+    if (!gHasLists)
+        levi_log(LOG_WARN_VALUE, LogTag,
+                 "online helper is older than the mod: albums and playlists are off");
     if (!step(env, "find YtBridge methods", all ? static_cast<const void*>(ping) : nullptr)) {
         setWhy(why, whyCapacity, "helper version mismatch"); return false;
     }
@@ -233,6 +259,15 @@ bool search(const char* query, int filter) {
     jni::Env* env = scope.get();
     if (!env) return false;
     jni::JString text = jni::newStringUtf(env, query);
+    if (!gHasLists) {
+        // Older helper: songs only.
+        if (filter != 0) { if (text) jni::deleteLocalRef(env, text); return false; }
+        jni::JValue arg{};
+        arg.l = text;
+        jni::callStaticVoidMethodA(env, gBridge, gSearch, &arg);
+        if (text) jni::deleteLocalRef(env, text);
+        return !jni::checkAndClearException(env, "YtBridge.search");
+    }
     jni::JValue args[2]{};
     args[0].l = text;
     args[1].i = filter;
@@ -242,7 +277,7 @@ bool search(const char* query, int filter) {
 }
 
 bool openList(const char* link) {
-    if (!gReady || !link || !link[0]) return false;
+    if (!gReady || !gHasLists || !link || !link[0]) return false;
     jni::EnvScope scope(jni::javaVm());
     jni::Env* env = scope.get();
     if (!env) return false;
@@ -255,7 +290,7 @@ bool openList(const char* link) {
 }
 
 bool listTitle(char* out, usize capacity) {
-    if (!gReady) return false;
+    if (!gReady || !gHasLists) return false;
     jni::EnvScope scope(jni::javaVm());
     jni::Env* env = scope.get();
     return env && callString(env, gListTitle, nullptr, out, capacity) && out[0];
@@ -299,7 +334,7 @@ bool result(int index, char* title, usize titleCap, char* artist,
                     callString(env, gResultArtist, &arg, artist, artistCap) &&
                     callString(env, gResultId, &arg, id, idCap);
     seconds = callInt(env, gResultSeconds, &arg);
-    kind = callInt(env, gResultKind, &arg);
+    kind = gHasLists ? callInt(env, gResultKind, &arg) : 0;
     return ok && id[0] != 0;
 }
 
