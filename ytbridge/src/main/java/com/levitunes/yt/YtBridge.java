@@ -86,7 +86,7 @@ public final class YtBridge {
     private YtBridge() {}
 
     public static boolean ping() { return true; }
-    public static String version() { return "1.4.5"; }
+    public static String version() { return "1.4.6"; }
 
     // ---- search -----------------------------------------------------------
 
@@ -261,58 +261,121 @@ public final class YtBridge {
 
     // ---- stream resolving ---------------------------------------------------
 
+    // Verified stream URLs are kept for an hour, so replays and prefetched
+    // tracks start without a lookup and a probe.
+    private static final long CACHE_MS = 60L * 60 * 1000;
+    private static final Map<String, Object[]> STREAM_CACHE = new HashMap<>();
+    private static final java.util.Set<String> PREFETCHING = new java.util.HashSet<>();
+    private static final ExecutorService PREFETCH_POOL = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "LeviTunes-prefetch");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static String cachedUrl(String id) {
+        synchronized (STREAM_CACHE) {
+            Object[] hit = STREAM_CACHE.get(id);
+            if (hit == null) return null;
+            if (System.currentTimeMillis() > (Long) hit[1]) {
+                STREAM_CACHE.remove(id);
+                return null;
+            }
+            return (String) hit[0];
+        }
+    }
+
+    private static void cacheUrl(String id, String url) {
+        synchronized (STREAM_CACHE) {
+            if (STREAM_CACHE.size() >= 24) STREAM_CACHE.clear();
+            STREAM_CACHE.put(id, new Object[] {url, System.currentTimeMillis() + CACHE_MS});
+        }
+    }
+
+    /**
+     * Finds a playable audio URL. `note[0]` is set when no stream could be
+     * verified (the best one is still returned); null means no audio at all.
+     */
+    private static String resolveUrl(String id, String[] note) throws Exception {
+        ensureInit();
+        StreamInfo info = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + id);
+        // Best candidates first: AAC/M4A, then higher bitrate.
+        List<AudioStream> candidates = new ArrayList<>();
+        for (AudioStream s : info.getAudioStreams()) {
+            if (!s.isUrl()) continue;
+            int at = candidates.size();
+            while (at > 0 && better(s, candidates.get(at - 1))) --at;
+            candidates.add(at, s);
+        }
+        if (candidates.isEmpty()) {
+            note[0] = "No playable audio stream";
+            return null;
+        }
+        // Check that a stream is actually downloadable before handing it to the
+        // player; the first failure is kept to explain a refusal.
+        String firstProblem = "";
+        boolean allNetwork = true;
+        for (int i = 0; i < candidates.size() && i < 3; ++i) {
+            String url = candidates.get(i).getContent();
+            String problem = probe(url);
+            if (problem.isEmpty()) return url;
+            if (firstProblem.isEmpty()) firstProblem = problem;
+            if (!problem.startsWith("network")) allNetwork = false;
+        }
+        note[0] = allNetwork
+                ? "cannot reach YouTube's servers (" + firstProblem + ")"
+                : "YouTube refused the stream (" + firstProblem + ")";
+        return candidates.get(0).getContent();
+    }
+
     public static void resolve(final String id) {
         final int gen = ++streamGen;
-        streamState = BUSY;
-        streamUrl = "";
         streamId = id;
         error = "";
+        String hit = cachedUrl(id);
+        if (hit != null) {                 // already verified: no network needed
+            streamUrl = hit;
+            streamState = DONE;
+            return;
+        }
+        streamState = BUSY;
+        streamUrl = "";
         POOL.execute(() -> {
             try {
-                ensureInit();
-                StreamInfo info = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + id);
-                // Best candidates first: AAC/M4A, then higher bitrate.
-                List<AudioStream> candidates = new ArrayList<>();
-                for (AudioStream s : info.getAudioStreams()) {
-                    if (!s.isUrl()) continue;
-                    int at = candidates.size();
-                    while (at > 0 && better(s, candidates.get(at - 1))) --at;
-                    candidates.add(at, s);
-                }
+                String[] note = {""};
+                String url = resolveUrl(id, note);
+                if (url != null && note[0].isEmpty()) cacheUrl(id, url);
                 if (gen != streamGen) return;
-                if (candidates.isEmpty()) {
-                    error = "No playable audio stream";
+                if (url == null) {
+                    error = note[0];
                     streamState = ERROR;
                     return;
                 }
-                // Check that a stream is actually downloadable before handing it
-                // to the player; the first failure is kept to explain a refusal.
-                String firstProblem = "";
-                boolean allNetwork = true;
-                String chosen = null;
-                for (int i = 0; i < candidates.size() && i < 4 && chosen == null; ++i) {
-                    String url = candidates.get(i).getContent();
-                    String problem = probe(url);
-                    if (problem.isEmpty()) chosen = url;
-                    else {
-                        if (firstProblem.isEmpty()) firstProblem = problem;
-                        if (!problem.startsWith("network")) allNetwork = false;
-                    }
-                }
-                if (gen != streamGen) return;
-                if (chosen == null) {
-                    // Try the best one anyway; the note explains a failure.
-                    chosen = candidates.get(0).getContent();
-                    error = allNetwork
-                            ? "cannot reach YouTube's servers (" + firstProblem + ")"
-                            : "YouTube refused the stream (" + firstProblem + ")";
-                }
-                streamUrl = chosen;
+                error = note[0];
+                streamUrl = url;
                 streamState = DONE;
             } catch (Throwable t) {
                 if (gen != streamGen) return;
                 error = describe(t);
                 streamState = ERROR;
+            }
+        });
+    }
+
+    /** Looks a track up ahead of time (next in the list, top search result). */
+    public static void prefetch(final String id) {
+        if (id == null || id.isEmpty() || cachedUrl(id) != null) return;
+        synchronized (PREFETCHING) {
+            if (!PREFETCHING.add(id)) return;
+        }
+        PREFETCH_POOL.execute(() -> {
+            try {
+                String[] note = {""};
+                String url = resolveUrl(id, note);
+                if (url != null && note[0].isEmpty()) cacheUrl(id, url);
+            } catch (Throwable ignored) {
+                // a normal resolve will report the problem if the user plays it
+            } finally {
+                synchronized (PREFETCHING) { PREFETCHING.remove(id); }
             }
         });
     }
@@ -323,8 +386,8 @@ public final class YtBridge {
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
             c.setRequestMethod("GET");
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(8000);
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(6000);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("Range", "bytes=0-1");
             c.setRequestProperty("User-Agent", USER_AGENT);

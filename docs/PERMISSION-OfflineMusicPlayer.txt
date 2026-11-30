@@ -2,13 +2,13 @@ OfflineMusicPlayer
 LICENSE PERMISSION
 ==================
 
-Copyright holder: therealbaatu
+Copyright holder: TheRealBatu
 Permission granted to: Dip_playzzz
 Date: 28 November 2026
 
 1. GRANT OF PERMISSION
 
-I, therealbaatu, author of OfflineMusicPlayer, hereby grant
+I, TheRealBatu, author of OfflineMusicPlayer, hereby grant
 Dip_playzzz non-exclusive permission to use, copy, modify,
 and redistribute my OfflineMusicPlayer code as part of
 LeviMusic and LeviTunes.
@@ -32,5 +32,5 @@ code for which I have the authority to grant permission.
 
 4. AUTHORIZATION
 
-~therealbaatu
+~TheRealBatu
 28 November 2026

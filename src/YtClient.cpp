@@ -16,7 +16,8 @@ jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
     gOpenList{}, gResultKind{}, gListTitle{};
 // Covers, downloads and offline lyrics (helper 1.4.5 and newer).
 jni::JMethodId gResultThumb{}, gThumbFetch{}, gThumbsFinished{}, gDownload{},
-    gDlState{}, gDlProgress{}, gDlId{}, gDlError{}, gLyricsFile{}, gVersion{};
+    gDlState{}, gDlProgress{}, gDlId{}, gDlError{}, gLyricsFile{}, gVersion{},
+    gPrefetch{};
 bool gHasMedia{};   // helper can fetch covers and download songs
 bool gReady{};
 bool gHasLists{};   // helper knows albums / playlists (YtBridge.searchEx etc.)
@@ -227,6 +228,7 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     gDlError = method("downloadError", "()Ljava/lang/String;");
     gLyricsFile = method("lyricsFile", "(Ljava/lang/String;)V");
     gVersion = method("version", "()Ljava/lang/String;");
+    gPrefetch = method("prefetch", "(Ljava/lang/String;)V");
     gHasMedia = gResultThumb && gThumbFetch && gThumbsFinished && gDownload &&
                 gDlState && gDlProgress && gDlId && gDlError && gLyricsFile;
     gSearchState = method("searchState", "()I");
@@ -334,6 +336,20 @@ bool resolve(const char* videoId) {
     jni::callStaticVoidMethodA(env, gBridge, gResolve, &arg);
     if (text) jni::deleteLocalRef(env, text);
     return !jni::checkAndClearException(env, "YtBridge.resolve");
+}
+
+// Resolves a track in the background so playing it starts sooner.
+void prefetch(const char* videoId) {
+    if (!gReady || !gPrefetch || !videoId || !videoId[0]) return;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return;
+    jni::JString text = jni::newStringUtf(env, videoId);
+    jni::JValue arg{};
+    arg.l = text;
+    jni::callStaticVoidMethodA(env, gBridge, gPrefetch, &arg);
+    if (text) jni::deleteLocalRef(env, text);
+    jni::checkAndClearException(env, "YtBridge.prefetch");
 }
 
 Status poll() {

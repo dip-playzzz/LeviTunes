@@ -3,11 +3,22 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.4.6
+- Fixed: the 15 second load limit added in 1.4.5 stopped songs that take
+  longer to open from playing. The limit is now 90 seconds. Stop still cancels
+  a loading song right away.
+- Faster start: the next song of a list and the top search result are looked up
+  in the background, and verified stream links are kept for an hour, so
+  replaying or skipping to a prepared song skips the lookup. The stream check
+  tries at most 3 streams with shorter time limits.
+- Credit spelling changed to TheRealBatu, as the author asked.
+- Note: the helper files changed. Reinstall the full `.levipack`.
+
 ## 1.4.5
 - Fixed: stopping or pausing while a song is still loading froze the game
   (app not responding). Stop now cancels the load straight away.
-- Streams that take more than 15 seconds to open are cancelled with
-  "Stream took too long".
+- Streams that take too long to open are cancelled with "Stream took too
+  long" (limit raised in 1.4.6).
 - New: album covers and thumbnails in search results, albums, playlists and the
   player. Local songs show their embedded cover in the list too.
 - New: download songs for offline playback (`...` menu or **SAVE** in the

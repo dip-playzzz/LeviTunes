@@ -1,6 +1,6 @@
 # LeviTunes
 
-> **Status: early development (1.4.5).** LeviTunes is the LeviMusic local
+> **Status: early development (1.4.6).** LeviTunes is the LeviMusic local
 > player plus a floating headphone button and an experimental **Online** source
 > (YouTube Music search and streaming, see below). Plans are in
 > [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
@@ -68,7 +68,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.4.5.levipack
+./package.sh          # -> LeviTunes_V1.4.6.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads
@@ -178,7 +178,7 @@ LeviTunes is released under the **GNU General Public License v3.0**, see
 [LICENSE](LICENSE). The original LeviMusic project is separate and is not
 relicensed by this repository.
 
-The OfflineMusicPlayer author (therealbaatu) has given written permission to
+The OfflineMusicPlayer author (TheRealBatu) has given written permission to
 release this tree under the GPLv3, see
 [docs/PERMISSION-OfflineMusicPlayer.txt](docs/PERMISSION-OfflineMusicPlayer.txt).
 Consider asking him to also confirm it publicly (for example on his repo).

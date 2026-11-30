@@ -72,6 +72,8 @@ static long long monotonicMs() {
 }
 
 static constexpr int CoverSize = 112;
+// YouTube streams can take 25+ seconds to prepare on some phones.
+static constexpr long long LoadTimeoutMs = 90000;
 
 static u32 hashText(const char* text) {
     u32 hash = 2166136261u;
@@ -2512,13 +2514,13 @@ void NativeMusicUi::renderUnlocked() {
 
     if (mShowLyrics && mShowChangelog) {
         static const char* const lines[] = {
-            "Stopping a song while it loads no longer freezes the game",
-            "Streams that take more than 15 s are cancelled",
+            "Fixed: songs that need a long time to load play again",
+            "Load time limit is now 90 s; songs start faster (prefetch)",
             "Album covers and thumbnails in lists and the player",
             "Download songs for offline use: SAVE or the ... menu",
             "Lyrics are saved with the download and work offline",
-            "Fixed odd gaps inside long titles",
-            "Clearer message when helper files are outdated",
+            "Stopping a song while it loads no longer freezes the game",
+            "Credit spelling: TheRealBatu",
         };
         char heading[40]{};
         snprintf(heading, sizeof(heading), "What's new in %s", ytclient::ModVersion);
@@ -2905,6 +2907,16 @@ void NativeMusicUi::pollOnlineUnlocked() {
             mLastPlaybackDurationMs = 0;
             mOnlineStatus[0] = 0;
             mPlayer->snapshot(mSnapshot);
+            // Look up the next song of the list while this one plays.
+            for (int i = 0; i + 1 < mOnlineCount; ++i) {
+                if (strcmp(mOnlineItems[i].id, mOnlinePending.id) != 0) continue;
+                for (int n = i + 1; n < mOnlineCount; ++n)
+                    if (mOnlineItems[n].kind == OiSong) {
+                        ytclient::prefetch(mOnlineItems[n].id);
+                        break;
+                    }
+                break;
+            }
         } else if (mPlayer->takeCancelled()) {
             if (mLoadTimedOut) setOnlineStatus("Stream took too long. Try again");
             else setOnlineStatus("Stopped");
@@ -2926,7 +2938,7 @@ void NativeMusicUi::pollOnlineUnlocked() {
     }
 
     if (threadState == 1 && mPlayer->loading() && mOnlineLoadStartMs &&
-        monotonicMs() - mOnlineLoadStartMs > 15000) {
+        monotonicMs() - mOnlineLoadStartMs > LoadTimeoutMs) {
         mLoadTimedOut = true;
         mPlayer->cancelLoad();
     }
@@ -2953,6 +2965,12 @@ void NativeMusicUi::pollOnlineUnlocked() {
                     }
                 }
                 mOnlineCount = count;
+                // Warm up the top result so pressing play on it starts sooner.
+                for (int i = 0; i < count; ++i)
+                    if (mOnlineItems[i].kind == OiSong) {
+                        ytclient::prefetch(mOnlineItems[i].id);
+                        break;
+                    }
                 mOnlineSearchState = ytclient::Done;
                 char text[48]{};
                 snprintf(text, sizeof(text), "%d results", count);

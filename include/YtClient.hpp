@@ -7,7 +7,7 @@
 // callers poll().
 namespace ytclient {
 
-constexpr const char* ModVersion = "1.4.5";
+constexpr const char* ModVersion = "1.4.6";
 
 constexpr int MaxResults = 200;   // searches return 20; playlists up to 200
 
@@ -41,6 +41,8 @@ bool hasListSupport();
 bool openList(const char* link);
 bool listTitle(char* out, usize capacity);
 bool resolve(const char* videoId);
+// Looks a track up in the background (helper 1.4.6+; ignored by older helpers).
+void prefetch(const char* videoId);
 Status poll();
 // For songs `id` is the video id; for albums / playlists it is a URL and
 // `seconds` is the track count. `kind` is a Kind value.
