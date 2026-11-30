@@ -2,6 +2,7 @@
 
 static constexpr const char* LogTag = "LeviTunes";
 static constexpr int ArtworkSize = 256;
+extern "C" long lseek(int, long, int);
 
 bool MediaMetadata::initialize(jni::Vm* vm, leviabi::Api* api) {
     mVm = vm;
@@ -62,7 +63,7 @@ bool MediaMetadata::extractString(jni::Env* env, jni::JObject retriever,
 }
 
 bool MediaMetadata::decodeArtwork(jni::Env* env, jni::JByteArray picture,
-                                  const char* imageId) {
+                                  const char* imageId, int size) {
     if (!env || !picture || !imageId || !*imageId) return false;
     const int byteCount = jni::getArrayLength(env, picture);
     if (byteCount <= 0 || byteCount > 8 * 1024 * 1024) return false;
@@ -102,10 +103,41 @@ bool MediaMetadata::decodeArtwork(jni::Env* env, jni::JByteArray picture,
         return false;
     }
 
+    // Wide pictures (video thumbnails) are cut to a centred square first.
+    {
+        jni::JMethodId getWidth = jni::getMethodId(env, bitmapClass, "getWidth", "()I");
+        jni::JMethodId getHeight = jni::getMethodId(env, bitmapClass, "getHeight", "()I");
+        jni::JMethodId cut = jni::getStaticMethodId(
+            env, bitmapClass, "createBitmap",
+            "(Landroid/graphics/Bitmap;IIII)Landroid/graphics/Bitmap;");
+        if (!jni::checkAndClearException(env, "resolve Bitmap crop methods") &&
+            getWidth && getHeight && cut) {
+            const int w = jni::callIntMethodA(env, bitmap, getWidth, nullptr);
+            const int h = jni::callIntMethodA(env, bitmap, getHeight, nullptr);
+            if (!jni::checkAndClearException(env, "Bitmap.getWidth/Height") &&
+                w > 0 && h > 0 && w != h) {
+                const int side = w < h ? w : h;
+                jni::JValue cutArgs[5]{};
+                cutArgs[0].l = bitmap;
+                cutArgs[1].i = (w - side) / 2;
+                cutArgs[2].i = (h - side) / 2;
+                cutArgs[3].i = side;
+                cutArgs[4].i = side;
+                jni::JObject square = jni::callStaticObjectMethodA(env, bitmapClass, cut, cutArgs);
+                if (square && !jni::checkAndClearException(env, "Bitmap.createBitmap(crop)")) {
+                    jni::deleteLocalRef(env, bitmap);
+                    bitmap = square;
+                } else if (square) {
+                    jni::deleteLocalRef(env, square);
+                }
+            }
+        }
+    }
+
     jni::JValue scaleArgs[4]{};
     scaleArgs[0].l = bitmap;
-    scaleArgs[1].i = ArtworkSize;
-    scaleArgs[2].i = ArtworkSize;
+    scaleArgs[1].i = size;
+    scaleArgs[2].i = size;
     scaleArgs[3].z = 1;
     jni::JObject scaled = jni::callStaticObjectMethodA(env, bitmapClass, scale, scaleArgs);
     if (!scaled || jni::checkAndClearException(env, "Bitmap.createScaledBitmap")) {
@@ -116,7 +148,7 @@ bool MediaMetadata::decodeArtwork(jni::Env* env, jni::JByteArray picture,
         return false;
     }
 
-    const int pixelCount = ArtworkSize * ArtworkSize;
+    const int pixelCount = size * size;
     jni::JIntArray pixelsArray = jni::newIntArray(env, pixelCount);
     jni::JInt* argb = static_cast<jni::JInt*>(malloc(pixelCount * sizeof(jni::JInt)));
     u8* rgba = static_cast<u8*>(malloc(pixelCount * 4u));
@@ -125,11 +157,11 @@ bool MediaMetadata::decodeArtwork(jni::Env* env, jni::JByteArray picture,
         jni::JValue pixelArgs[7]{};
         pixelArgs[0].l = pixelsArray;
         pixelArgs[1].i = 0;
-        pixelArgs[2].i = ArtworkSize;
+        pixelArgs[2].i = size;
         pixelArgs[3].i = 0;
         pixelArgs[4].i = 0;
-        pixelArgs[5].i = ArtworkSize;
-        pixelArgs[6].i = ArtworkSize;
+        pixelArgs[5].i = size;
+        pixelArgs[6].i = size;
         jni::callVoidMethodA(env, scaled, getPixels, pixelArgs);
         ok = !jni::checkAndClearException(env, "Bitmap.getPixels");
     }
@@ -147,7 +179,7 @@ bool MediaMetadata::decodeArtwork(jni::Env* env, jni::JByteArray picture,
         }
         ok = mApi->registerImage(imageId, strlen(imageId), rgba,
                                  static_cast<usize>(pixelCount) * 4u,
-                                 ArtworkSize, ArtworkSize);
+                                 size, size);
     }
 
     if (pixelsArray) jni::deleteLocalRef(env, pixelsArray);
@@ -157,6 +189,45 @@ bool MediaMetadata::decodeArtwork(jni::Env* env, jni::JByteArray picture,
     jni::deleteLocalRef(env, bitmap);
     jni::deleteLocalRef(env, factoryClass);
     jni::deleteLocalRef(env, bitmapClass);
+    return ok;
+}
+
+
+// Decodes an image file (a cached cover) and registers it under `imageId`.
+bool MediaMetadata::registerFile(const char* path, const char* imageId, int size) {
+    if (!mReady || !path || !*path || !imageId || !*imageId) return false;
+    const int fd = open(path, 0 /* O_RDONLY */);
+    if (fd < 0) return false;
+    const long length = lseek(fd, 0, 2 /* SEEK_END */);
+    if (length <= 0 || length > 2 * 1024 * 1024 || lseek(fd, 0, 0) != 0) {
+        close(fd);
+        return false;
+    }
+    u8* buffer = static_cast<u8*>(malloc(static_cast<usize>(length)));
+    if (!buffer) { close(fd); return false; }
+    long total = 0;
+    while (total < length) {
+        const long got = read(fd, buffer + total, static_cast<usize>(length - total));
+        if (got <= 0) break;
+        total += got;
+    }
+    close(fd);
+    bool ok = false;
+    if (total == length) {
+        jni::EnvScope scope(mVm);
+        jni::Env* env = scope.get();
+        if (env) {
+            jni::JByteArray array = jni::newByteArray(env, static_cast<jni::JSize>(length));
+            if (array && !jni::checkAndClearException(env, "NewByteArray(cover)")) {
+                jni::setByteArrayRegion(env, array, 0, static_cast<jni::JSize>(length),
+                                        reinterpret_cast<const jni::JByte*>(buffer));
+                if (!jni::checkAndClearException(env, "SetByteArrayRegion(cover)"))
+                    ok = decodeArtwork(env, array, imageId, size);
+            }
+            if (array) jni::deleteLocalRef(env, array);
+        }
+    }
+    free(buffer);
     return ok;
 }
 
@@ -207,7 +278,7 @@ void MediaMetadata::ensure(MusicTrack& track) {
         if (!jni::checkAndClearException(env, "MediaMetadataRetriever.getEmbeddedPicture") && picture) {
             const u32 hash = hashPath(track.path);
             snprintf(track.artworkId, sizeof(track.artworkId), "lm_art_%08x", hash);
-            if (knownArtwork(hash) || decodeArtwork(env, picture, track.artworkId)) {
+            if (knownArtwork(hash) || decodeArtwork(env, picture, track.artworkId, ArtworkSize)) {
                 rememberArtwork(hash);
                 track.metadataState = 2;
             }
@@ -218,4 +289,22 @@ void MediaMetadata::ensure(MusicTrack& track) {
     jni::checkAndClearException(env, "MediaMetadataRetriever.release");
     jni::deleteLocalRef(env, retriever);
     jni::deleteLocalRef(env, retrieverClass);
+
+    // A downloaded song keeps its cover next to it (<id>.jpg).
+    if (track.metadataState != 2 && strstr(track.path, "/downloads/")) {
+        char cover[560]{};
+        copyString(cover, sizeof(cover), track.path);
+        char* dot = strrchr(cover, '.');
+        if (dot) {
+            copyString(dot, sizeof(cover) - static_cast<usize>(dot - cover), ".jpg");
+            const u32 hash = hashPath(track.path);
+            snprintf(track.artworkId, sizeof(track.artworkId), "lm_art_%08x", hash);
+            if (knownArtwork(hash) || registerFile(cover, track.artworkId, ArtworkSize)) {
+                rememberArtwork(hash);
+                track.metadataState = 2;
+            } else {
+                track.artworkId[0] = 0;
+            }
+        }
+    }
 }

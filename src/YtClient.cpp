@@ -14,6 +14,10 @@ jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
     gStreamUrl{}, gStreamId{}, gError{}, gLyrics{}, gLyricsState{},
     gLyricsCount{}, gLyricTime{}, gLyricText{}, gLyricsMessage{}, gSearchEx{},
     gOpenList{}, gResultKind{}, gListTitle{};
+// Covers, downloads and offline lyrics (helper 1.4.5 and newer).
+jni::JMethodId gResultThumb{}, gThumbFetch{}, gThumbsFinished{}, gDownload{},
+    gDlState{}, gDlProgress{}, gDlId{}, gDlError{}, gLyricsFile{}, gVersion{};
+bool gHasMedia{};   // helper can fetch covers and download songs
 bool gReady{};
 bool gHasLists{};   // helper knows albums / playlists (YtBridge.searchEx etc.)
 
@@ -77,6 +81,7 @@ int callInt(jni::Env* env, jni::JMethodId method, const jni::JValue* args) {
 } // namespace
 
 bool isReady() { return gReady; }
+bool hasMediaSupport() { return gReady && gHasMedia; }
 bool hasListSupport() { return gReady && gHasLists; }
 
 bool init(const char* modRoot, char* why, usize whyCapacity) {
@@ -211,6 +216,19 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     gOpenList = method("openList", "(Ljava/lang/String;)V");
     gResultKind = method("resultKind", "(I)I");
     gListTitle = method("listTitle", "()Ljava/lang/String;");
+    gResultThumb = method("resultThumb", "(I)Ljava/lang/String;");
+    gThumbFetch = method("thumbFetch", "(Ljava/lang/String;Ljava/lang/String;)V");
+    gThumbsFinished = method("thumbsFinished", "()I");
+    gDownload = method("download",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
+    gDlState = method("downloadState", "()I");
+    gDlProgress = method("downloadProgress", "()I");
+    gDlId = method("downloadId", "()Ljava/lang/String;");
+    gDlError = method("downloadError", "()Ljava/lang/String;");
+    gLyricsFile = method("lyricsFile", "(Ljava/lang/String;)V");
+    gVersion = method("version", "()Ljava/lang/String;");
+    gHasMedia = gResultThumb && gThumbFetch && gThumbsFinished && gDownload &&
+                gDlState && gDlProgress && gDlId && gDlError && gLyricsFile;
     gSearchState = method("searchState", "()I");
     gResultCount = method("resultCount", "()I");
     gResultTitle = method("resultTitle", "(I)Ljava/lang/String;");
@@ -239,8 +257,17 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     if (!gHasLists)
         levi_log(LOG_WARN_VALUE, LogTag,
                  "online helper is older than the mod: albums and playlists are off");
+    if (!gHasMedia)
+        levi_log(LOG_WARN_VALUE, LogTag,
+                 "online helper is older than the mod: covers and downloads are off");
     if (!step(env, "find YtBridge methods", all ? static_cast<const void*>(ping) : nullptr)) {
-        setWhy(why, whyCapacity, "helper version mismatch"); return false;
+        char helper[24]{};
+        if (gVersion) callString(env, gVersion, nullptr, helper, sizeof(helper));
+        char text[120]{};
+        snprintf(text, sizeof(text),
+                 "Helper files do not match mod %s (helper %s). Reinstall the .levipack",
+                 ModVersion, helper[0] ? helper : "old");
+        setWhy(why, whyCapacity, text); return false;
     }
     // Run the class initialiser and prove the helper is alive.
     const bool alive = jni::callStaticBooleanMethodA(env, bridgeGlobal, ping, nullptr) != 0;
@@ -404,6 +431,90 @@ bool lyricsMessage(char* out, usize capacity) {
     jni::EnvScope scope(jni::javaVm());
     jni::Env* env = scope.get();
     return env && callString(env, gLyricsMessage, nullptr, out, capacity) && out[0];
+}
+
+bool resultThumb(int index, char* out, usize capacity) {
+    if (!gReady || !gHasMedia) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JValue arg{};
+    arg.i = index;
+    return callString(env, gResultThumb, &arg, out, capacity) && out[0];
+}
+
+bool thumbFetch(const char* url, const char* destPath) {
+    if (!gReady || !gHasMedia || !url || !url[0] || !destPath || !destPath[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString u = jni::newStringUtf(env, url);
+    jni::JString d = jni::newStringUtf(env, destPath);
+    jni::JValue args[2]{};
+    args[0].l = u;
+    args[1].l = d;
+    jni::callStaticVoidMethodA(env, gBridge, gThumbFetch, args);
+    if (u) jni::deleteLocalRef(env, u);
+    if (d) jni::deleteLocalRef(env, d);
+    return !jni::checkAndClearException(env, "YtBridge.thumbFetch");
+}
+
+int thumbsFinished() {
+    if (!gReady || !gHasMedia) return 0;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env ? callInt(env, gThumbsFinished, nullptr) : 0;
+}
+
+bool download(const char* id, const char* dir, const char* title,
+              const char* artist, int seconds, const char* thumbUrl) {
+    if (!gReady || !gHasMedia || !id || !id[0] || !dir || !dir[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString a = jni::newStringUtf(env, id);
+    jni::JString b = jni::newStringUtf(env, dir);
+    jni::JString c = jni::newStringUtf(env, title ? title : "");
+    jni::JString d = jni::newStringUtf(env, artist ? artist : "");
+    jni::JString e = jni::newStringUtf(env, thumbUrl ? thumbUrl : "");
+    jni::JValue args[6]{};
+    args[0].l = a;
+    args[1].l = b;
+    args[2].l = c;
+    args[3].l = d;
+    args[4].i = seconds;
+    args[5].l = e;
+    jni::callStaticVoidMethodA(env, gBridge, gDownload, args);
+    jni::JString all[5] = {a, b, c, d, e};
+    for (jni::JString ref : all) if (ref) jni::deleteLocalRef(env, ref);
+    return !jni::checkAndClearException(env, "YtBridge.download");
+}
+
+DownloadStatus downloadPoll() {
+    DownloadStatus status{};
+    if (!gReady || !gHasMedia) return status;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return status;
+    status.state = callInt(env, gDlState, nullptr);
+    status.percent = callInt(env, gDlProgress, nullptr);
+    callString(env, gDlId, nullptr, status.id, sizeof(status.id));
+    if (status.state == Failed)
+        callString(env, gDlError, nullptr, status.error, sizeof(status.error));
+    return status;
+}
+
+bool lyricsFromFile(const char* path) {
+    if (!gReady || !gHasMedia || !path || !path[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString text = jni::newStringUtf(env, path);
+    jni::JValue arg{};
+    arg.l = text;
+    jni::callStaticVoidMethodA(env, gBridge, gLyricsFile, &arg);
+    if (text) jni::deleteLocalRef(env, text);
+    return !jni::checkAndClearException(env, "YtBridge.lyricsFile");
 }
 
 } // namespace ytclient

@@ -11,6 +11,19 @@ struct NdkString {
     alignas(8) u8 bytes[24];
 };
 
+// libc++ long form (little endian): word0 = (capacity << 1) | 1, word1 = size,
+// word2 = data pointer. `data` must stay valid and NUL-terminated for as long
+// as the host may read the command (the UI keeps a ring of text slots).
+inline void setLongString(NdkString& out, const char* data, usize size,
+                          usize capacity) {
+    memset(&out, 0, sizeof(out));
+    const u64 capacityWord = (static_cast<u64>(capacity) << 1) | 1u;
+    const u64 sizeWord = static_cast<u64>(size);
+    memcpy(out.bytes, &capacityWord, sizeof(capacityWord));
+    memcpy(out.bytes + 8, &sizeWord, sizeof(sizeWord));
+    memcpy(out.bytes + 16, &data, sizeof(data));
+}
+
 inline void setShortString(NdkString& out, const char* value) {
     memset(&out, 0, sizeof(out));
     if (!value) return;

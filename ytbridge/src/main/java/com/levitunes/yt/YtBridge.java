@@ -1,6 +1,8 @@
 package com.levitunes.yt;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -63,6 +65,7 @@ public final class YtBridge {
     private static final class Item {
         // id: YouTube video id for songs, a URL for albums / playlists.
         String title = "", artist = "", id = "";
+        String thumb = "";  // cover image URL, "" when unknown
         int seconds;        // songs: duration; albums / playlists: track count
         int kind;           // KIND_*
     }
@@ -83,6 +86,7 @@ public final class YtBridge {
     private YtBridge() {}
 
     public static boolean ping() { return true; }
+    public static String version() { return "1.4.5"; }
 
     // ---- search -----------------------------------------------------------
 
@@ -137,6 +141,7 @@ public final class YtBridge {
                 item.artist = clean(stream.getUploaderName(), 60);
                 long d = stream.getDuration();
                 item.seconds = d > 0 && d < 86400 ? (int) d : 0;
+                item.thumb = pickThumb(stream.getThumbnails());
             } else {
                 if (!(info instanceof PlaylistInfoItem)) continue;
                 PlaylistInfoItem list = (PlaylistInfoItem) info;
@@ -147,6 +152,7 @@ public final class YtBridge {
                 item.artist = clean(list.getUploaderName(), 60);
                 long n = list.getStreamCount();
                 item.seconds = n > 0 && n < 100000 ? (int) n : 0;
+                item.thumb = pickThumb(list.getThumbnails());
             }
             out.add(item);
             if (out.size() >= MAX_RESULTS) break;
@@ -214,6 +220,7 @@ public final class YtBridge {
             item.artist = artist.isEmpty() ? fallbackArtist : artist;
             long d = stream.getDuration();
             item.seconds = d > 0 && d < 86400 ? (int) d : 0;
+            item.thumb = pickThumb(stream.getThumbnails());
             out.add(item);
         }
     }
@@ -243,6 +250,7 @@ public final class YtBridge {
     public static String resultArtist(int i) { Item it = item(i); return it == null ? "" : it.artist; }
     public static String resultId(int i) { Item it = item(i); return it == null ? "" : it.id; }
     public static int resultSeconds(int i) { Item it = item(i); return it == null ? 0 : it.seconds; }
+    public static String resultThumb(int i) { Item it = item(i); return it == null ? "" : it.thumb; }
     public static int resultKind(int i) { Item it = item(i); return it == null ? 0 : it.kind; }
     public static String listTitle() { return listTitle; }
 
@@ -341,6 +349,244 @@ public final class YtBridge {
     public static String streamUrl() { return streamUrl; }
     public static String streamId() { return streamId; }
     public static String error() { return error; }
+
+
+    // ---- cover images -------------------------------------------------------
+    private static final ExecutorService THUMB_POOL = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "LeviTunes-thumb");
+        t.setDaemon(true);
+        return t;
+    });
+    private static volatile int thumbsFinished;
+
+    /** Square-ish cover URL of about 226 px, or "". */
+    private static String pickThumb(List<org.schabi.newpipe.extractor.Image> images) {
+        if (images == null || images.isEmpty()) return "";
+        String best = null, biggest = null;
+        int bestW = Integer.MAX_VALUE, bigW = -2;
+        for (org.schabi.newpipe.extractor.Image im : images) {
+            String u = im.getUrl();
+            if (u == null || u.isEmpty()) continue;
+            int w = im.getWidth();
+            if (biggest == null || w > bigW) { biggest = u; bigW = w; }
+            if (w >= 120 && w < bestW) { best = u; bestW = w; }
+        }
+        String u = best != null ? best : biggest;
+        if (u == null) return "";
+        if (u.contains("googleusercontent.com") || u.contains("ggpht.com"))
+            u = u.replaceAll("=[ws]\\d.*$", "=w226-h226-l90-rj");
+        return u.length() > 400 ? "" : u;
+    }
+
+    /** Saves the image at `url` to `dest` in the background (skips existing files). */
+    public static void thumbFetch(final String url, final String dest) {
+        THUMB_POOL.execute(() -> {
+            try {
+                File out = new File(dest);
+                if (out.exists() && out.length() > 0) return;
+                File tmp = new File(dest + ".tmp");
+                fetchToFile(url, tmp, 600_000, null);
+                if (!tmp.renameTo(out)) tmp.delete();
+            } catch (Throwable ignored) {
+                // no cover; the row keeps its placeholder
+            } finally {
+                thumbsFinished++;
+            }
+        });
+    }
+
+    /** Number of thumbFetch jobs finished so far (success or not). */
+    public static int thumbsFinished() { return thumbsFinished; }
+
+    /** Plain GET of `url` into `out`; limit is the largest accepted size. */
+    private static void fetchToFile(String url, File out, int limit, int[] progress)
+            throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            c.setRequestProperty("User-Agent", USER_AGENT);
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            try (InputStream in = c.getInputStream(); OutputStream os = new FileOutputStream(out)) {
+                byte[] chunk = new byte[8192];
+                int n, total = 0;
+                while ((n = in.read(chunk)) > 0) {
+                    total += n;
+                    if (total > limit) throw new IOException("image too large");
+                    os.write(chunk, 0, n);
+                }
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    // ---- offline downloads ---------------------------------------------------
+    private static final ExecutorService DL_POOL = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "LeviTunes-download");
+        t.setDaemon(true);
+        return t;
+    });
+    private static volatile int dlState = IDLE;
+    private static volatile int dlProgress;
+    private static volatile String dlId = "";
+    private static volatile String dlError = "";
+    private static final long MAX_DOWNLOAD_BYTES = 150L * 1024 * 1024;
+
+    /**
+     * Downloads the audio of video `id` as <dir>/<id>.m4a (or .mka for WebM), plus
+     * <id>.info (title, artist, seconds), <id>.jpg (cover, when thumbUrl is set)
+     * and <id>.lrc (synced lyrics, when found). The audio file is moved into
+     * place last, so a half-finished download never shows up as a song.
+     */
+    public static void download(final String id, final String dir, final String title,
+                                final String artist, final int seconds, final String thumbUrl) {
+        dlState = BUSY;
+        dlProgress = 0;
+        dlId = id;
+        dlError = "";
+        DL_POOL.execute(() -> {
+            File part = null;
+            try {
+                ensureInit();
+                File folder = new File(dir);
+                if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory())
+                    throw new IOException("cannot create the downloads folder");
+
+                StreamInfo info = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + id);
+                List<AudioStream> candidates = new ArrayList<>();
+                for (AudioStream s : info.getAudioStreams()) {
+                    if (!s.isUrl()) continue;
+                    int at = candidates.size();
+                    while (at > 0 && better(s, candidates.get(at - 1))) --at;
+                    candidates.add(at, s);
+                }
+                if (candidates.isEmpty()) throw new IOException("no audio stream");
+                AudioStream chosen = null;
+                String firstProblem = "";
+                for (int i = 0; i < candidates.size() && i < 4 && chosen == null; ++i) {
+                    String problem = probe(candidates.get(i).getContent());
+                    if (problem.isEmpty()) chosen = candidates.get(i);
+                    else if (firstProblem.isEmpty()) firstProblem = problem;
+                }
+                if (chosen == null) throw new IOException("stream refused (" + firstProblem + ")");
+
+                String ext = chosen.getFormat() == MediaFormat.M4A ? ".m4a" : ".mka";
+                part = new File(folder, id + ext + ".part");
+                downloadStream(chosen.getContent(), part);
+
+                // Side files first, audio last.
+                writeText(new File(folder, id + ".info"),
+                        clean(title, 200) + "\n" + clean(artist, 120) + "\n" + seconds + "\n");
+                if (thumbUrl != null && !thumbUrl.isEmpty()) {
+                    try {
+                        File jpg = new File(folder, id + ".jpg");
+                        File tmp = new File(folder, id + ".jpg.tmp");
+                        fetchToFile(thumbUrl, tmp, 1_500_000, null);
+                        if (!tmp.renameTo(jpg)) tmp.delete();
+                    } catch (Throwable ignored) { }
+                }
+                try {
+                    String lrc = findSyncedLyrics(artist == null ? "" : artist,
+                            title == null ? "" : title, seconds);
+                    if (lrc != null) writeText(new File(folder, id + ".lrc"), lrc);
+                } catch (Throwable ignored) { }
+
+                File finalFile = new File(folder, id + ext);
+                if (finalFile.exists()) finalFile.delete();
+                if (!part.renameTo(finalFile)) throw new IOException("cannot save the file");
+                dlProgress = 100;
+                dlState = DONE;
+            } catch (Throwable t) {
+                if (part != null) part.delete();
+                dlError = describe(t);
+                dlState = ERROR;
+            }
+        });
+    }
+
+    /** Ranged download (1 MB pieces, as YouTube expects), or one GET if ranges are ignored. */
+    private static void downloadStream(String url, File out) throws IOException {
+        long total = -1;
+        long pos = 0;
+        try (OutputStream os = new FileOutputStream(out)) {
+            byte[] chunk = new byte[16384];
+            while (total < 0 || pos < total) {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                try {
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(20000);
+                    c.setInstanceFollowRedirects(true);
+                    c.setRequestProperty("User-Agent", USER_AGENT);
+                    c.setRequestProperty("Range", "bytes=" + pos + "-" + (pos + 1_048_575));
+                    int code = c.getResponseCode();
+                    boolean whole = code == 200;
+                    if (code != 200 && code != 206) throw new IOException("HTTP " + code);
+                    if (total < 0) {
+                        String cr = c.getHeaderField("Content-Range");
+                        if (cr != null && cr.indexOf('/') > 0) {
+                            try { total = Long.parseLong(cr.substring(cr.indexOf('/') + 1).trim()); }
+                            catch (NumberFormatException e) { total = -1; }
+                        } else if (whole) {
+                            total = c.getContentLengthLong();
+                        }
+                        if (total > MAX_DOWNLOAD_BYTES) throw new IOException("file too large");
+                    }
+                    long got = 0;
+                    try (InputStream in = c.getInputStream()) {
+                        int n;
+                        while ((n = in.read(chunk)) > 0) {
+                            os.write(chunk, 0, n);
+                            got += n;
+                            pos += n;
+                            if (pos > MAX_DOWNLOAD_BYTES) throw new IOException("file too large");
+                            if (total > 0) dlProgress = (int) Math.min(99, pos * 100 / total);
+                        }
+                    }
+                    if (whole) break;            // the server sent everything
+                    if (got == 0) break;         // nothing more
+                    if (total < 0 && got < 1_048_576) break;   // short last piece
+                } finally {
+                    c.disconnect();
+                }
+            }
+        }
+        if (pos <= 0) throw new IOException("empty download");
+    }
+
+    private static void writeText(File f, String text) throws IOException {
+        try (OutputStream os = new FileOutputStream(f)) {
+            os.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    public static int downloadState() { return dlState; }
+    public static int downloadProgress() { return dlProgress; }
+    public static String downloadId() { return dlId; }
+    public static String downloadError() { return dlError; }
+
+    /** Loads synced lyrics from a saved .lrc file (offline playback). */
+    public static void lyricsFile(final String path) {
+        final int gen = ++lyricsGen;
+        lyricsState = BUSY;
+        lyricsMessage = "";
+        lyricLines = Collections.emptyList();
+        POOL.execute(() -> {
+            try {
+                byte[] data = java.nio.file.Files.readAllBytes(new File(path).toPath());
+                List<Line> lines = parseLrc(new String(data, StandardCharsets.UTF_8));
+                if (gen != lyricsGen) return;
+                lyricLines = lines;
+                lyricsMessage = lines.isEmpty() ? "No synced lyrics found" : "";
+                lyricsState = DONE;
+            } catch (Throwable t) {
+                if (gen != lyricsGen) return;
+                lyricsMessage = "Lyrics error: " + describe(t);
+                lyricsState = ERROR;
+            }
+        });
+    }
 
     // ---- synced lyrics (LRCLIB, https://lrclib.net) -------------------------
 

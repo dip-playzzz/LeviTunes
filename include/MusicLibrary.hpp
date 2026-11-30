@@ -24,6 +24,9 @@ public:
     static constexpr int MaxTracks = 1024;
     static constexpr int MaxSources = 96;
 
+    // Folder of downloaded songs (<modRoot>/downloads); scanned as a source.
+    void setDownloadsDir(const char* path);
+    const char* downloadsDir() const { return mDownloadsDir; }
     void scan(const LeviTunesConfig& config);
     int count() const { return mCount; }
     int sourceCount() const { return mSourceCount; }
@@ -56,6 +59,7 @@ private:
     void removeEmptySources();
     bool scanShouldStop() const;
 
+    char mDownloadsDir[512]{};
     const volatile int* mAbortFlag{};
     long long mDeadlineMs{};
 

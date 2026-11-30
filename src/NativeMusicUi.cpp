@@ -51,6 +51,7 @@ static constexpr int ControlAllSource = 18;
 static constexpr int ControlSourceCycle = 19;
 static constexpr int ControlListArea = 20;
 static constexpr int ControlLyrics = 21;
+static constexpr int ControlDownload = 22;
 static constexpr int ControlSourceBase = 40;
 static constexpr int ControlRowBase = 100;
 static constexpr int ControlRowMenuBase = 5000;   // "..." button of row N
@@ -59,7 +60,8 @@ static constexpr int ControlMenuItemBase = 7000;  // popup menu slot N
 
 enum MenuAction {
     MaFav = 1, MaChoose, MaArtist, MaRemoveFromList, MaOpen, MaSaveLive,
-    MaRename, MaDelete, MaAddTo, MaNewPlaylist, MaMore
+    MaRename, MaDelete, MaAddTo, MaNewPlaylist, MaMore, MaDownload,
+    MaDeleteDownload
 };
 
 static long long monotonicMs() {
@@ -67,6 +69,25 @@ static long long monotonicMs() {
     clock_gettime(1, &ts);   // CLOCK_MONOTONIC
     return static_cast<long long>(ts.tv_sec) * 1000LL +
            static_cast<long long>(ts.tv_nsec / 1000000L);
+}
+
+static constexpr int CoverSize = 112;
+
+static u32 hashText(const char* text) {
+    u32 hash = 2166136261u;
+    if (text) for (usize i = 0; text[i]; ++i) {
+        hash ^= static_cast<u8>(text[i]);
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static bool fileExists(const char* path) {
+    if (!path || !*path) return false;
+    const int fd = open(path, 0 /* O_RDONLY */);
+    if (fd < 0) return false;
+    close(fd);
+    return true;
 }
 
 static float minFloat(float a, float b) { return a < b ? a : b; }
@@ -202,6 +223,24 @@ bool NativeMusicUi::initialize(leviabi::Api* api, ConfigManager* config,
         ? mConfig->config().volumePercent : 80;
     restorePanelUiState();
     mStore.load(mConfig->modRoot());
+    snprintf(mDownloadsDir, sizeof(mDownloadsDir), "%s/downloads", mConfig->modRoot());
+    snprintf(mThumbsDir, sizeof(mThumbsDir), "%s/thumbs", mConfig->modRoot());
+    mkdir(mDownloadsDir, 0755);
+    mkdir(mThumbsDir, 0755);
+    mLibrary->setDownloadsDir(mDownloadsDir);
+    {
+        // Show "What's new" once after an update.
+        char seenPath[560]{};
+        snprintf(seenPath, sizeof(seenPath), "%s/seen_version.txt", mConfig->modRoot());
+        char seen[24]{};
+        const int fd = open(seenPath, 0 /* O_RDONLY */);
+        if (fd >= 0) {
+            const long got = read(fd, seen, sizeof(seen) - 1);
+            close(fd);
+            if (got < 0) seen[0] = 0;
+        }
+        mChangelogPending = strcmp(seen, ytclient::ModVersion) != 0;
+    }
     requestRescan();
     gNativeMusicUi = this;
     mApi->input->registerTouchCallback(&NativeMusicUi::touchThunk);
@@ -265,6 +304,8 @@ void NativeMusicUi::initializeSettingsEntries() {
     setConfigEntry(mSettings[mSettingCount++], "import_songs",
                    "Import Songs (Google Files)",
                    leviabi::ConfigType::Button, "");
+    setConfigEntry(mSettings[mSettingCount++], "show_changelog",
+                   "What's New", leviabi::ConfigType::Button, "");
 }
 
 void NativeMusicUi::shutdown() {
@@ -460,12 +501,15 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
                     __atomic_load_n(&self->mPanelShown,
                                     __ATOMIC_ACQUIRE) == 0 &&
                     (self->mConfig->config().showFloatingButton ||
-                     self->lyricsWanted())) {
+                     self->lyricsWanted() || self->mToastDrawn ||
+                     (self->mToast[0] && monotonicMs() < self->mToastUntilMs))) {
                     // Panel hidden: only the button's "playing" dot and the
                     // overlay's current lyric line can change.
                     int btnSig = (self->mSnapshot.playing ? 1 : 0) |
                                  (self->mSnapshot.paused ? 2 : 0) |
                                  (self->mSnapshot.hasMedia ? 4 : 0);
+                    if (self->mToast[0] && monotonicMs() < self->mToastUntilMs)
+                        btnSig |= 1 << 20;
                     if (self->lyricsWanted())
                         btnSig |= (self->mLyricsState << 3) |
                                   ((self->currentLyricIndex() + 1) << 6);
@@ -832,6 +876,13 @@ int NativeMusicUi::classifyControl(float x, float y, float panelX,
         return ControlListArea;
     }
 
+    // "SAVE" of the song that is streaming right now.
+    if (mSnapshot.hasMedia && strncmp(mSnapshot.path, "yt:", 3) == 0 &&
+        ytclient::hasMediaSupport() &&
+        hit(x, y, panelX + (PlayerX + 240.0f) * scale,
+            panelY + (PlayerY + 4.0f) * scale, 48.0f * scale, 24.0f * scale))
+        return ControlDownload;
+
     // Song title / artwork area of the player strip opens the lyrics view.
     if (hit(x, y, panelX + (PlayerX + 2.0f) * scale,
             panelY + (PlayerY + 2.0f) * scale,
@@ -1171,6 +1222,17 @@ void NativeMusicUi::activateControl(int control) {
         control == ControlSourceCycle || control == ControlAllSource ||
         control == ControlSort || control == ControlRescan)
         mShowLyrics = false;
+    if (control == ControlDownload) {
+        OnlineItem now = mOnlinePlay;
+        if (now.kind == OiSong && now.id[0]) queueDownload(now);
+        renderUnlocked();
+        return;
+    }
+    if (control != ControlListArea && mShowChangelog) {
+        // Any other control closes the changelog before doing its job.
+        mShowChangelog = false;
+        mShowLyrics = false;
+    }
     if (control == ControlLyrics) {
         mShowLyrics = !mShowLyrics;
         if (mShowLyrics) updateLyricsFetch();
@@ -1329,6 +1391,14 @@ bool NativeMusicUi::onTouch(const leviabi::TouchEvent& event) {
             mScrollTouching = true;
             mScrolling = false;
             mScrollPointerId = event.pointerId;
+            if (mShowChangelog && mPressedControl == ControlListArea) {
+                mShowChangelog = false;
+                mShowLyrics = false;
+                mScrollTouching = false;
+                mPressedControl = 0;
+                renderUnlocked();
+                return true;
+            }
             mTouchStartY = event.y;
             mLastTouchY = event.y;
             mLastTouchMs = monotonicMs();
@@ -1582,6 +1652,21 @@ void NativeMusicUi::refresh() {
     refreshUnlocked();
 }
 
+void NativeMusicUi::markVersionSeen() {
+    char seenPath[560]{};
+    snprintf(seenPath, sizeof(seenPath), "%s/seen_version.txt", mConfig->modRoot());
+    const int fd = open(seenPath, 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+    if (fd < 0) return;
+    write(fd, ytclient::ModVersion, strlen(ytclient::ModVersion));
+    close(fd);
+}
+
+void NativeMusicUi::showChangelog() {
+    ScopedUiBusy guard(&mUiBusy, true);
+    mChangelogPending = true;
+    renderUnlocked();
+}
+
 void NativeMusicUi::redraw() {
     ScopedUiBusy guard(&mUiBusy, true);
     renderUnlocked();
@@ -1750,7 +1835,7 @@ void NativeMusicUi::addLine(float x1, float y1, float x2, float y2,
 
 void NativeMusicUi::addText(float x, float y, float size,
                             const char* text, u32 color) {
-    if (mCommandCount >= 768) return;
+    if (mCommandCount >= 768 || !text) return;
     auto& c = mCommands[mCommandCount++];
     memset(&c, 0, sizeof(c));
     c.type = leviabi::DrawCommandType::Text;
@@ -1758,7 +1843,24 @@ void NativeMusicUi::addText(float x, float y, float size,
     c.y = y + size * 0.82f;
     c.size = size;
     c.color = applyUiOpacity(color);
-    leviabi::setShortString(c.text, text);
+    setCommandText(c.text, text);
+}
+
+// Short text is stored inline; longer text goes through the slot ring.
+void NativeMusicUi::setCommandText(leviabi::NdkString& out, const char* text) {
+    const usize total = strlen(text);
+    if (total <= 22) {
+        leviabi::setShortString(out, text);
+        return;
+    }
+    char* slot = mTextPool[mTextPoolNext];
+    mTextPoolNext = (mTextPoolNext + 1) % TextSlots;
+    usize limit = total < TextSlotBytes - 1 ? total : TextSlotBytes - 1;
+    // Never cut a UTF-8 sequence in half.
+    while (limit > 0 && (static_cast<u8>(text[limit]) & 0xC0u) == 0x80u) --limit;
+    memcpy(slot, text, limit);
+    slot[limit] = 0;
+    leviabi::setLongString(out, slot, limit, TextSlotBytes - 1);
 }
 
 void NativeMusicUi::addTextCentered(float x, float y, float w, float h,
@@ -1773,7 +1875,7 @@ void NativeMusicUi::addTextCentered(float x, float y, float w, float h,
     c.h = h;
     c.size = size;
     c.color = applyUiOpacity(color);
-    leviabi::setShortString(c.text, text);
+    setCommandText(c.text, text);
 }
 
 void NativeMusicUi::addTextRight(float rightX, float y, float size,
@@ -1855,44 +1957,30 @@ void NativeMusicUi::addTextFlow(float x, float y, float size,
                                 const char* text, float maxWidth,
                                 u32 color) {
     if (!text || !*text || maxWidth <= 0.0f) return;
+    // One draw command for the whole line, so there are no seams to show.
+    // The width estimate only decides where the line is cut.
+    char line[TextSlotBytes]{};
+    int out = 0;
     usize cursor = 0;
-    float drawX = x;
-    float remaining = maxWidth;
-    while (text[cursor] && remaining > size * 0.28f) {
-        char segment[23]{};
-        int out = 0;
-        float segmentWidth = 0.0f;
-        while (text[cursor] && out < 22) {
-            const u8 lead = static_cast<u8>(text[cursor]);
-            const int byteWidth = (lead & 0x80u) == 0 ? 1 :
-                                  ((lead & 0xE0u) == 0xC0u ? 2 :
-                                  ((lead & 0xF0u) == 0xE0u ? 3 : 4));
-            if (out + byteWidth > 22) break;
-
-            char glyph[5]{};
-            for (int i = 0; i < byteWidth && text[cursor + i]; ++i)
-                glyph[i] = text[cursor + i];
-            const float glyphWidth = estimateTextWidth(glyph, size);
-            if (out > 0 && segmentWidth + glyphWidth > remaining) break;
-            if (out == 0 && glyphWidth > remaining) return;
-
-            for (int i = 0; i < byteWidth && text[cursor + i]; ++i)
-                segment[out++] = text[cursor + i];
-            cursor += static_cast<usize>(byteWidth);
-            segmentWidth += glyphWidth;
-        }
-        if (out <= 0) break;
-        segment[out] = 0;
-        addText(drawX, y, size, segment, color);
-
-        // Slight overlap compensates for the small difference between the
-        // native estimate and Android Paint's real glyph advance. This removes
-        // the visible blank seams produced by the old fixed-position chunks.
-        float advance = segmentWidth - size * 0.015f;
-        if (advance < size * 0.20f) advance = size * 0.20f;
-        drawX += advance;
-        remaining -= advance;
+    float width = 0.0f;
+    while (text[cursor] && out < TextSlotBytes - 5) {
+        const u8 lead = static_cast<u8>(text[cursor]);
+        const int byteWidth = (lead & 0x80u) == 0 ? 1 :
+                              ((lead & 0xE0u) == 0xC0u ? 2 :
+                              ((lead & 0xF0u) == 0xE0u ? 3 : 4));
+        char glyph[5]{};
+        for (int i = 0; i < byteWidth && text[cursor + i]; ++i)
+            glyph[i] = text[cursor + i];
+        const float glyphWidth = estimateTextWidth(glyph, size);
+        if (width + glyphWidth > maxWidth) break;
+        for (int i = 0; i < byteWidth && text[cursor + i]; ++i)
+            line[out++] = text[cursor + i];
+        cursor += static_cast<usize>(byteWidth);
+        width += glyphWidth;
     }
+    if (out <= 0) return;
+    line[out] = 0;
+    addText(x, y, size, line, color);
 }
 
 void NativeMusicUi::addTextWrapped(float x, float y, float size,
@@ -2047,6 +2135,8 @@ void NativeMusicUi::drawVolumeIcon(float x, float y, float s,
 void NativeMusicUi::renderUnlocked() {
     if (!mApi || !mRegistered || !mConfig) return;
     mCommandCount = 0;
+    mCoverBudget = 2;
+    mEnsureBudget = 1;
     if (!mOpen) {
         mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands, 0);
         mVisible = 0;
@@ -2056,10 +2146,17 @@ void NativeMusicUi::renderUnlocked() {
         // Panel hidden: draw only the floating button (if enabled).
         drawLyricsOverlay();
         drawFloatingButton();
+        drawScreenToast();
         mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands,
                                  static_cast<usize>(mCommandCount));
         mVisible = 0;
         return;
+    }
+    if (mChangelogPending) {
+        mChangelogPending = false;
+        mShowChangelog = true;
+        mShowLyrics = true;      // the changelog takes the lyrics area
+        markVersionSeen();
     }
     // Drawn first so the panel covers it when they overlap.
     drawLyricsOverlay();
@@ -2289,7 +2386,14 @@ void NativeMusicUi::renderUnlocked() {
         if (selectedRow)
             addRect(listX + 1 * s, top + 10 * s, 3 * s, 24 * s,
                     accent, 1.5f * s);
+        const bool hasCover = localCover(mutableTrack, true);
+        if (hasCover)
+            addImage(listX + 10 * s, top + 4 * s, 36 * s, 36 * s,
+                     track->artworkId, 0xFFFFFFFFu);
         if (selectedRow && playing) {
+            if (hasCover)
+                addRect(listX + 10 * s, top + 4 * s, 36 * s, 36 * s,
+                        0xA0000000u, 4 * s);
             for (int bar = 0; bar < 3; ++bar) {
                 const float level = clampFloat(mSpectrum[bar], 0.0f, 1.0f);
                 const float height = (5.0f + level * 14.0f) * s;
@@ -2297,19 +2401,19 @@ void NativeMusicUi::renderUnlocked() {
                         top + 30 * s - height, 3.5f * s, height,
                         accent, 1.5f * s);
             }
-        } else {
+        } else if (!hasCover) {
             char number[12]{};
             snprintf(number, sizeof(number), "%d", index + 1);
             addTextCentered(listX + 4 * s, top, 34 * s, RowHeight * s,
                             smallFont, number, selectedRow ? accent : dimC);
         }
         const char* rowTitle = track->title[0] ? track->title : track->name;
-        addTextFlow(listX + 46 * s, top + 6 * s, bodyFont, rowTitle,
-                    rowW - 100 * s, selectedRow ? accent : textC);
+        addTextFlow(listX + (hasCover ? 52.0f : 46.0f) * s, top + 6 * s, bodyFont, rowTitle,
+                    rowW - (hasCover ? 106.0f : 100.0f) * s, selectedRow ? accent : textC);
         const char* rowArtist = track->artist[0] ? track->artist
                                                  : "Unknown artist";
-        addTextFlow(listX + 46 * s, top + 25 * s, smallFont, rowArtist,
-                    rowW - 100 * s, mutedC);
+        addTextFlow(listX + (hasCover ? 52.0f : 46.0f) * s, top + 25 * s, smallFont, rowArtist,
+                    rowW - (hasCover ? 106.0f : 100.0f) * s, mutedC);
         drawRowMenuDots(listX + rowW - 24 * s, top, s,
                         mPressedControl == ControlRowMenuBase + index,
                         mStore.inFavourites(track->path) ? accent : mutedC,
@@ -2342,7 +2446,25 @@ void NativeMusicUi::renderUnlocked() {
         if (selectedRow)
             addRect(listX + 1 * s, top + 10 * s, 3 * s, 24 * s,
                     accent, 1.5f * s);
+        char coverId[24]{};
+        bool hasCover = false;
+        if (item.kind == OiLocal) {
+            MusicTrack* localTrack =
+                mLibrary->trackMutable(mLibrary->globalIndexForPath(item.id));
+            if (localCover(localTrack, true)) {
+                copyString(coverId, sizeof(coverId), localTrack->artworkId);
+                hasCover = true;
+            }
+        } else {
+            hasCover = coverFor(item, coverId, sizeof(coverId));
+        }
+        const float textX = listX + (hasCover ? 52.0f : 46.0f) * s;
+        const float textW = rowW - (hasCover ? 106.0f : 100.0f) * s;
+        if (hasCover)
+            addImage(listX + 10 * s, top + 4 * s, 36 * s, 36 * s, coverId, 0xFFFFFFFFu);
         if (selectedRow && playing) {
+            if (hasCover)
+                addRect(listX + 10 * s, top + 4 * s, 36 * s, 36 * s, 0xA0000000u, 4 * s);
             for (int bar = 0; bar < 3; ++bar) {
                 const float level = clampFloat(mSpectrum[bar], 0.0f, 1.0f);
                 const float height = (5.0f + level * 14.0f) * s;
@@ -2350,7 +2472,7 @@ void NativeMusicUi::renderUnlocked() {
                         top + 30 * s - height, 3.5f * s, height,
                         accent, 1.5f * s);
             }
-        } else {
+        } else if (!hasCover) {
             char number[12]{};
             if (item.kind == OiAlbum) snprintf(number, sizeof(number), "ALB");
             else if (item.kind == OiYtList) snprintf(number, sizeof(number), "PL");
@@ -2363,9 +2485,9 @@ void NativeMusicUi::renderUnlocked() {
                             smallFont, number,
                             (selectedRow || loadingRow || !isSong) ? accent : dimC);
         }
-        addTextFlow(listX + 46 * s, top + 6 * s, bodyFont,
+        addTextFlow(textX, top + 6 * s, bodyFont,
                     item.title[0] ? item.title : "Untitled",
-                    rowW - 100 * s, (selectedRow || loadingRow) ? accent : textC);
+                    textW, (selectedRow || loadingRow) ? accent : textC);
         char meta[112]{};
         if (isSong) {
             if (item.seconds > 0)
@@ -2380,15 +2502,33 @@ void NativeMusicUi::renderUnlocked() {
         } else {
             snprintf(meta, sizeof(meta), "%s", item.artist);
         }
-        addTextFlow(listX + 46 * s, top + 25 * s, smallFont, meta,
-                    rowW - 100 * s, mutedC);
+        addTextFlow(textX, top + 25 * s, smallFont, meta,
+                    textW, mutedC);
         const bool fav = isSong && mStore.inFavourites(item.id);
         drawRowMenuDots(listX + rowW - 24 * s, top, s,
                         mPressedControl == ControlRowMenuBase + index,
                         fav ? accent : mutedC, hoverC);
     }
 
-    if (mShowLyrics) {
+    if (mShowLyrics && mShowChangelog) {
+        static const char* const lines[] = {
+            "Stopping a song while it loads no longer freezes the game",
+            "Streams that take more than 15 s are cancelled",
+            "Album covers and thumbnails in lists and the player",
+            "Download songs for offline use: SAVE or the ... menu",
+            "Lyrics are saved with the download and work offline",
+            "Fixed odd gaps inside long titles",
+            "Clearer message when helper files are outdated",
+        };
+        char heading[40]{};
+        snprintf(heading, sizeof(heading), "What's new in %s", ytclient::ModVersion);
+        addText(listX + 14 * s, listY + 6 * s, bodyFont + 2 * s, heading, accent);
+        for (int i = 0; i < 7; ++i)
+            addTextFlow(listX + 14 * s, listY + (32 + i * 20) * s, smallFont,
+                        lines[i], listW - 40 * s, i == 0 ? textC : softC);
+        addText(listX + 14 * s, listY + (listH / s - 18) * s, smallFont - 1 * s,
+                "Tap here to close", dimC);
+    } else if (mShowLyrics) {
         const float lx = listX + listW * 0.5f;
         const float lw = listW - 48 * s;
         const float cy = listY + listH * 0.5f;
@@ -2492,7 +2632,11 @@ void NativeMusicUi::renderUnlocked() {
     const float artX = stripX + 10 * s;
     const float artY = stripY + 9 * s;
     const float artSize = 44 * s;
-    if (selectedTrack && selectedTrack->metadataState == 2 &&
+    char nowCover[24]{};
+    const bool haveNowCover = onlineNow && coverFor(mOnlinePlay, nowCover, sizeof(nowCover));
+    if (haveNowCover) {
+        addImage(artX, artY, artSize, artSize, nowCover, 0xFFFFFFFFu);
+    } else if (selectedTrack && selectedTrack->metadataState == 2 &&
         selectedTrack->artworkId[0]) {
         addImage(artX, artY, artSize, artSize, selectedTrack->artworkId,
                  0xFFFFFFFFu);
@@ -2505,8 +2649,23 @@ void NativeMusicUi::renderUnlocked() {
         addCircle(artX + 22 * s, artY + 22 * s, 2 * s,
                   dark ? 0xFF101010u : 0xFFFFFFFFu);
     }
+    const bool saveShown = onlineNow && ytclient::hasMediaSupport();
     addTextFlow(stripX + 64 * s, stripY + 9 * s, bodyFont + 1 * s, songTitle,
-                226 * s, textC);
+                (saveShown ? 176.0f : 226.0f) * s, textC);
+    if (saveShown) {
+        char label[12]{};
+        u32 labelColor = accent;
+        if (downloadActiveFor(mOnlinePlay.id)) {
+            snprintf(label, sizeof(label), "%d%%", mDlLastPercent < 0 ? 0 : mDlLastPercent);
+            labelColor = mutedC;
+        } else if (downloadedPath(mOnlinePlay.id, nullptr, 0)) {
+            snprintf(label, sizeof(label), "SAVED");
+            labelColor = dimC;
+        } else {
+            snprintf(label, sizeof(label), "SAVE");
+        }
+        addText(stripX + 246 * s, stripY + 10 * s, smallFont - 1 * s, label, labelColor);
+    }
     addTextFlow(stripX + 64 * s, stripY + 31 * s, smallFont, artist,
                 176 * s, mutedC);
     addText(stripX + 246 * s, stripY + 33 * s, smallFont - 1 * s, "LYRICS",
@@ -2672,6 +2831,19 @@ void NativeMusicUi::startOnlineItem(const OnlineItem& item) {
     }
     // Copy first: `item` may point into mOnlineItems.
     OnlineItem copy = item;
+    {
+        // A downloaded song plays from its file, no network needed.
+        char saved[560]{};
+        if (downloadedPath(copy.id, saved, sizeof(saved))) {
+            char identity[40]{};
+            snprintf(identity, sizeof(identity), "yt:%s", copy.id);
+            mOnlinePending = copy;
+            mOnlinePendingActive = true;
+            mOnlineStreamState = ytclient::Idle;
+            launchOnlineThread(saved, identity);
+            return;
+        }
+    }
     if (!ytclient::resolve(copy.id)) {
         setOnlineStatus("Could not start loading the track");
         return;
@@ -2680,6 +2852,25 @@ void NativeMusicUi::startOnlineItem(const OnlineItem& item) {
     mOnlinePendingActive = true;
     mOnlineStreamState = ytclient::Busy;
     setOnlineStatus("Loading stream...");
+}
+
+// Starts the thread that opens `url` (stream or saved file) in the player.
+void NativeMusicUi::launchOnlineThread(const char* url, const char* identity) {
+    if (url != mOnlineThreadUrl)
+        snprintf(mOnlineThreadUrl, sizeof(mOnlineThreadUrl), "%s", url);
+    snprintf(mOnlineThreadIdentity, sizeof(mOnlineThreadIdentity), "%s", identity);
+    mOnlineLoadStartMs = monotonicMs();
+    mLoadTimedOut = false;
+    __atomic_store_n(&mOnlineThreadState, 1, __ATOMIC_RELEASE);
+    if (pthread_create(&mOnlineThread, nullptr, &NativeMusicUi::onlinePlayThreadMain,
+                       this) == 0) {
+        mOnlineThreadStarted = true;
+        setOnlineStatus(strncmp(url, "http", 4) == 0 ? "Buffering..." : "Opening...");
+    } else {
+        __atomic_store_n(&mOnlineThreadState, 0, __ATOMIC_RELEASE);
+        mOnlinePendingActive = false;
+        setOnlineStatus("Could not start playback");
+    }
 }
 
 void* NativeMusicUi::onlinePlayThreadMain(void*) {
@@ -2714,6 +2905,11 @@ void NativeMusicUi::pollOnlineUnlocked() {
             mLastPlaybackDurationMs = 0;
             mOnlineStatus[0] = 0;
             mPlayer->snapshot(mSnapshot);
+        } else if (mPlayer->takeCancelled()) {
+            if (mLoadTimedOut) setOnlineStatus("Stream took too long. Try again");
+            else setOnlineStatus("Stopped");
+            mLoadTimedOut = false;
+            mCompletionHandled = true;
         } else {
             char note[96]{};
             if (ytclient::errorText(note, sizeof(note)) && note[0]) {
@@ -2729,6 +2925,12 @@ void NativeMusicUi::pollOnlineUnlocked() {
         changed = true;
     }
 
+    if (threadState == 1 && mPlayer->loading() && mOnlineLoadStartMs &&
+        monotonicMs() - mOnlineLoadStartMs > 15000) {
+        mLoadTimedOut = true;
+        mPlayer->cancelLoad();
+    }
+
     if (mOnlineSearchState == ytclient::Busy ||
         mOnlineStreamState == ytclient::Busy) {
         const ytclient::Status st = ytclient::poll();
@@ -2738,6 +2940,7 @@ void NativeMusicUi::pollOnlineUnlocked() {
                 for (int i = 0; i < st.resultCount && i < ytclient::MaxResults; ++i) {
                     OnlineItem& item = mOnlineItems[count];
                     int kind = 0;
+                    item.thumb[0] = 0;
                     if (ytclient::result(i, item.title, sizeof(item.title),
                                          item.artist, sizeof(item.artist),
                                          item.id, sizeof(item.id), item.seconds,
@@ -2745,6 +2948,7 @@ void NativeMusicUi::pollOnlineUnlocked() {
                         item.kind = kind == ytclient::KindAlbum ? OiAlbum
                                   : kind == ytclient::KindPlaylist ? OiYtList
                                   : OiSong;
+                        ytclient::resultThumb(i, item.thumb, sizeof(item.thumb));
                         ++count;
                     }
                 }
@@ -2785,19 +2989,9 @@ void NativeMusicUi::pollOnlineUnlocked() {
             if (st.stream == ytclient::Done && id[0] &&
                 strcmp(id, mOnlinePending.id) == 0 &&
                 ytclient::streamUrl(mOnlineThreadUrl, sizeof(mOnlineThreadUrl))) {
-                snprintf(mOnlineThreadIdentity, sizeof(mOnlineThreadIdentity),
-                         "yt:%s", mOnlinePending.id);
-                __atomic_store_n(&mOnlineThreadState, 1, __ATOMIC_RELEASE);
-                if (pthread_create(&mOnlineThread, nullptr,
-                                   &NativeMusicUi::onlinePlayThreadMain,
-                                   this) == 0) {
-                    mOnlineThreadStarted = true;
-                    setOnlineStatus("Buffering...");
-                } else {
-                    __atomic_store_n(&mOnlineThreadState, 0, __ATOMIC_RELEASE);
-                    mOnlinePendingActive = false;
-                    setOnlineStatus("Could not start playback");
-                }
+                char identity[40]{};
+                snprintf(identity, sizeof(identity), "yt:%s", mOnlinePending.id);
+                launchOnlineThread(mOnlineThreadUrl, identity);
             } else {
                 char error[96]{};
                 if (!ytclient::errorText(error, sizeof(error)))
@@ -2807,6 +3001,13 @@ void NativeMusicUi::pollOnlineUnlocked() {
             }
             changed = true;
         }
+    }
+
+    pollDownloadsUnlocked(changed);
+    {
+        const int finished = ytclient::thumbsFinished();
+        if (finished != mThumbTick) { mThumbTick = finished; changed = true; }
+        if (mNeedRerender) { mNeedRerender = false; changed = true; }
     }
 
     if (mShowLyrics || lyricsWanted()) {
@@ -2860,6 +3061,14 @@ void NativeMusicUi::updateLyricsFetch() {
         mLyricsState = ytclient::Failed;
         snprintf(mLyricsMessage, sizeof(mLyricsMessage), "%s", mOnlineStatus);
         return;
+    }
+    {
+        // Lyrics saved with a download load from disk, no network needed.
+        char lrc[560]{};
+        if (offlineLyricsPath(key, lrc, sizeof(lrc)) && ytclient::lyricsFromFile(lrc)) {
+            mLyricsState = ytclient::Busy;
+            return;
+        }
     }
     if (!ytclient::lyrics(artist, title, seconds)) {
         mLyricsState = ytclient::Failed;
@@ -3038,6 +3247,230 @@ playlists::Item NativeMusicUi::toStoreItem(const OnlineItem& item) const {
 void NativeMusicUi::toast(const char* text) {
     snprintf(mToast, sizeof(mToast), "%s", text ? text : "");
     mToastUntilMs = monotonicMs() + 3500;
+    mLastBtnSig = -1;   // makes the hidden-panel loop redraw the toast
+}
+
+// A small pill on the game screen, used while the panel is closed.
+void NativeMusicUi::drawScreenToast() {
+    mToastDrawn = false;
+    if (!mToast[0] || monotonicMs() >= mToastUntilMs) return;
+    mToastDrawn = true;
+    const float screenW = static_cast<float>(mViewportWidth);
+    const float screenH = static_cast<float>(mViewportHeight);
+    const float s = clampFloat(mConfig->config().uiScalePercent / 100.0f, 0.5f, 1.4f);
+    const float size = maxFloat(12.0f, 15.0f * s);
+    const float w = minFloat(estimateTextWidth(mToast, size) + 32.0f * s, screenW * 0.8f);
+    const float h = size + 18.0f * s;
+    const float x = (screenW - w) * 0.5f;
+    const float y = screenH * 0.12f;
+    addRect(x, y, w, h, 0xE61B1E25u, h * 0.5f);
+    addTextFlow(x + 16.0f * s, y + 9.0f * s, size, mToast, w - 32.0f * s, 0xFF52E3A4u);
+}
+
+// ---- covers -----------------------------------------------------------------
+
+// Returns true when a cover for `item` is registered and can be drawn as
+// `imageId`. Starts the download on first sight; later calls pick the file up.
+bool NativeMusicUi::coverFor(const OnlineItem& item, char* imageId, usize capacity) {
+    if (!ytclient::hasMediaSupport() || !mThumbsDir[0]) return false;
+    if (item.kind != OiSong && item.kind != OiAlbum && item.kind != OiYtList) return false;
+    if (!item.id[0]) return false;
+    char url[256]{};
+    if (item.thumb[0]) snprintf(url, sizeof(url), "%s", item.thumb);
+    else if (item.kind == OiSong)
+        snprintf(url, sizeof(url), "https://i.ytimg.com/vi/%.20s/mqdefault.jpg", item.id);
+    else return false;
+
+    const u32 hash = hashText(item.id);
+    snprintf(imageId, capacity, "lt_cv_%08x", hash);
+    int index = -1;
+    for (int i = 0; i < mCoverCount; ++i)
+        if (mCovers[i].hash == hash) { index = i; break; }
+    if (index < 0) {
+        if (mCoverCount < 256) index = mCoverCount++;
+        else { index = mCoverNext; mCoverNext = (mCoverNext + 1) % 256; }
+        mCovers[index] = CoverEntry{hash, 0, 0, -1};
+    }
+    CoverEntry& entry = mCovers[index];
+    if (entry.state == 1) return true;
+    if (entry.state == 2) return false;
+
+    char path[560]{};
+    snprintf(path, sizeof(path), "%s/%08x.jpg", mThumbsDir, hash);
+    if (!entry.requested) {
+        entry.requested = 1;
+        if (!fileExists(path)) {
+            ytclient::thumbFetch(url, path);
+            entry.checkedTick = mThumbTick;
+            return false;
+        }
+    } else if (entry.checkedTick == mThumbTick) {
+        return false;                       // nothing finished since the last look
+    }
+    entry.checkedTick = mThumbTick;
+    if (!fileExists(path)) return false;
+    if (mCoverBudget <= 0) { mNeedRerender = true; entry.checkedTick = -1; return false; }
+    --mCoverBudget;
+    if (mMetadata->registerFile(path, imageId, CoverSize)) {
+        entry.state = 1;
+        return true;
+    }
+    entry.state = 2;
+    return false;
+}
+
+// Cover of a local / downloaded song (embedded picture or saved cover file).
+bool NativeMusicUi::localCover(MusicTrack* track, bool allowEnsure) {
+    if (!track) return false;
+    if (track->metadataState == 0 && allowEnsure) {
+        if (mEnsureBudget > 0) { --mEnsureBudget; mMetadata->ensure(*track); }
+        else mNeedRerender = true;
+    }
+    return track->metadataState == 2 && track->artworkId[0];
+}
+
+// ---- offline downloads ------------------------------------------------------
+
+bool NativeMusicUi::inDownloads(const char* path) const {
+    return path && mDownloadsDir[0] &&
+           strncmp(path, mDownloadsDir, strlen(mDownloadsDir)) == 0;
+}
+
+// Fills `out` with the saved file of a video id; false when not downloaded.
+bool NativeMusicUi::downloadedPath(const char* videoId, char* out, usize capacity) const {
+    if (!videoId || !videoId[0] || !mDownloadsDir[0] || strlen(videoId) > 20) return false;
+    static const char* const extensions[2] = {".m4a", ".mka"};
+    for (int i = 0; i < 2; ++i) {
+        char path[560]{};
+        snprintf(path, sizeof(path), "%s/%s%s", mDownloadsDir, videoId, extensions[i]);
+        if (fileExists(path)) {
+            if (out && capacity) snprintf(out, capacity, "%s", path);
+            return true;
+        }
+    }
+    return false;
+}
+
+// The id a download is stored under: the video id, or the file name of a
+// downloaded song that is shown as a local track.
+void NativeMusicUi::downloadIdOf(const OnlineItem& item, char* out, usize capacity) const {
+    out[0] = 0;
+    if (item.kind == OiSong) { snprintf(out, capacity, "%s", item.id); return; }
+    if (item.kind == OiLocal && inDownloads(item.id)) {
+        const char* name = strrchr(item.id, '/');
+        name = name ? name + 1 : item.id;
+        snprintf(out, capacity, "%s", name);
+        char* dot = strrchr(out, '.');
+        if (dot) *dot = 0;
+    }
+}
+
+bool NativeMusicUi::downloadActiveFor(const char* videoId) const {
+    if (!videoId || !videoId[0]) return false;
+    if (mDlActive && strcmp(mDlCurrent.id, videoId) == 0) return true;
+    for (int i = 0; i < mDlQueued; ++i)
+        if (strcmp(mDlQueue[i].id, videoId) == 0) return true;
+    return false;
+}
+
+void NativeMusicUi::queueDownload(const OnlineItem& item) {
+    if (item.kind != OiSong || !item.id[0] || strlen(item.id) > 20) return;
+    if (!ytclient::hasMediaSupport()) {
+        toast("Helper files are outdated: reinstall the .levipack");
+        return;
+    }
+    if (downloadedPath(item.id, nullptr, 0)) { toast("Already downloaded"); return; }
+    if (downloadActiveFor(item.id)) { toast("Already downloading"); return; }
+    if (mDlQueued >= 8) { toast("Download queue is full"); return; }
+    DlJob& job = mDlQueue[mDlQueued++];
+    memset(&job, 0, sizeof(job));
+    snprintf(job.id, sizeof(job.id), "%s", item.id);
+    snprintf(job.title, sizeof(job.title), "%s", item.title);
+    snprintf(job.artist, sizeof(job.artist), "%s", item.artist);
+    snprintf(job.thumb, sizeof(job.thumb), "%s", item.thumb);
+    if (!job.thumb[0])
+        snprintf(job.thumb, sizeof(job.thumb),
+                 "https://i.ytimg.com/vi/%.20s/mqdefault.jpg", item.id);
+    job.seconds = item.seconds;
+    char text[72]{};
+    snprintf(text, sizeof(text), "Downloading: %.50s", item.title[0] ? item.title : item.id);
+    toast(text);
+    if (!mDlActive) startNextDownload();
+}
+
+void NativeMusicUi::startNextDownload() {
+    while (!mDlActive && mDlQueued > 0) {
+        mDlCurrent = mDlQueue[0];
+        for (int i = 1; i < mDlQueued; ++i) mDlQueue[i - 1] = mDlQueue[i];
+        --mDlQueued;
+        if (!ensureOnlineReady()) { toast("Online helper is not ready"); continue; }
+        mDlLastPercent = 0;
+        if (ytclient::download(mDlCurrent.id, mDownloadsDir, mDlCurrent.title,
+                               mDlCurrent.artist, mDlCurrent.seconds, mDlCurrent.thumb)) {
+            mDlActive = true;
+        } else {
+            toast("Could not start the download");
+        }
+    }
+}
+
+void NativeMusicUi::pollDownloadsUnlocked(bool& changed) {
+    if (!mDlActive) return;
+    const ytclient::DownloadStatus st = ytclient::downloadPoll();
+    if (st.state == ytclient::Busy) {
+        if (st.percent != mDlLastPercent) { mDlLastPercent = st.percent; changed = true; }
+        return;
+    }
+    if (strcmp(st.id, mDlCurrent.id) != 0) return;   // not our job's result yet
+    mDlActive = false;
+    mDlLastPercent = -1;
+    char text[72]{};
+    if (st.state == ytclient::Done) {
+        snprintf(text, sizeof(text), "Downloaded: %.52s",
+                 mDlCurrent.title[0] ? mDlCurrent.title : mDlCurrent.id);
+        toast(text);
+        requestRescan();          // the new song shows up in the library
+    } else {
+        snprintf(text, sizeof(text), "Download failed: %.48s",
+                 st.error[0] ? st.error : "unknown error");
+        toast(text);
+    }
+    changed = true;
+    startNextDownload();
+}
+
+void NativeMusicUi::deleteDownload(const OnlineItem& item) {
+    char id[24]{};
+    downloadIdOf(item, id, sizeof(id));
+    if (!id[0]) return;
+    static const char* const extensions[7] = {".m4a", ".mka", ".info", ".jpg", ".lrc",
+                                              ".m4a.part", ".mka.part"};
+    for (int i = 0; i < 7; ++i) {
+        char path[560]{};
+        snprintf(path, sizeof(path), "%s/%s%s", mDownloadsDir, id, extensions[i]);
+        unlink(path);
+    }
+    toast("Download deleted");
+    requestRescan();
+}
+
+// Where the saved lyrics of a downloaded song live; false when there are none.
+bool NativeMusicUi::offlineLyricsPath(const char* key, char* out, usize capacity) const {
+    char path[560]{};
+    if (strncmp(key, "yt:", 3) == 0) {
+        if (strlen(key + 3) > 20) return false;
+        snprintf(path, sizeof(path), "%s/%s.lrc", mDownloadsDir, key + 3);
+    } else if (inDownloads(key)) {
+        snprintf(path, sizeof(path), "%s", key);
+        char* dot = strrchr(path, '.');
+        if (!dot) return false;
+        snprintf(dot, sizeof(path) - static_cast<usize>(dot - path), ".lrc");
+    } else {
+        return false;
+    }
+    if (!fileExists(path)) return false;
+    snprintf(out, capacity, "%s", path);
+    return true;
 }
 
 bool NativeMusicUi::startListItem(const OnlineItem& item) {
@@ -3271,6 +3704,16 @@ void NativeMusicUi::buildMenu() {
         add(fav ? "Remove from favourites" : "Add to favourites", MaFav);
         add("Add to playlist...", MaChoose);
         if (item.kind == OiSong && item.artist[0]) add("More from this artist", MaArtist);
+        {
+            char dlId[24]{};
+            downloadIdOf(item, dlId, sizeof(dlId));
+            if (item.kind == OiSong && ytclient::hasMediaSupport() &&
+                !downloadedPath(item.id, nullptr, 0) && !downloadActiveFor(item.id))
+                add("Download for offline", MaDownload);
+            else if (dlId[0] && (item.kind == OiLocal ||
+                                 downloadedPath(item.id, nullptr, 0)))
+                add("Delete download", MaDeleteDownload);
+        }
         if (mOnline && mOnlineView == ViewList && mListSource >= 0 &&
             !mStore.isLive(mListSource))
             add("Remove from this playlist", MaRemoveFromList, mMenuRow);
@@ -3342,6 +3785,14 @@ void NativeMusicUi::activateMenu(int slot) {
         mOnlineFilter = 1;
         mOnlineView = ViewSearch;
         submitOnlineSearch();
+        break;
+    case MaDownload:
+        closeMenu();
+        queueDownload(item);
+        break;
+    case MaDeleteDownload:
+        closeMenu();
+        deleteDownload(item);
         break;
     case MaRemoveFromList:
         if (mListSource >= 0 && mStore.removeItem(mListSource, arg)) {

@@ -86,6 +86,8 @@ void LeviTunesMod::applySetting(const char* key, const char* value) {
     } else if (strcmp(key, "stop_playback") == 0) {
         mPlayer.stop();
         mUi.redraw();
+    } else if (strcmp(key, "show_changelog") == 0) {
+        mUi.showChangelog();
     } else if (strcmp(key, "import_songs") == 0) {
         if (!filepicker::open())
             levi_log(LOG_WARN_VALUE, LogTag,

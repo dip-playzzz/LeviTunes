@@ -100,6 +100,29 @@ int MusicLibrary::addSource(const char* rawPath, bool configured) {
     return mSourceCount++;
 }
 
+// Downloaded songs have no tags; <id>.info holds "title\nartist\nseconds".
+static void readDownloadInfo(const char* audioPath, MusicTrack& track) {
+    char infoPath[560]{};
+    copyString(infoPath, sizeof(infoPath), audioPath);
+    char* dot = strrchr(infoPath, '.');
+    if (!dot) return;
+    copyString(dot, sizeof(infoPath) - static_cast<usize>(dot - infoPath), ".info");
+    const int fd = open(infoPath, 0 /* O_RDONLY */);
+    if (fd < 0) return;
+    char text[512]{};
+    const long got = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    if (got <= 0) return;
+    text[got] = 0;
+    char* line2 = strchr(text, '\n');
+    if (!line2) return;
+    *line2++ = 0;
+    char* line3 = strchr(line2, '\n');
+    if (line3) *line3 = 0;
+    if (text[0]) copyString(track.title, sizeof(track.title), text);
+    if (line2[0]) copyString(track.artist, sizeof(track.artist), line2);
+}
+
 void MusicLibrary::addTrack(const char* path, int sourceIndex) {
     if (!path || !*path || mCount >= MaxTracks) return;
     for (int i = 0; i < mCount; ++i) {
@@ -126,6 +149,7 @@ void MusicLibrary::addTrack(const char* path, int sourceIndex) {
     }
     if (dot) *dot = 0;
     copyString(track.title, sizeof(track.title), track.name);
+    if (strstr(path, "/downloads/")) readDownloadInfo(path, track);
     track.sourceIndex = sourceIndex;
     track.metadataState = 0;
     ++mCount;
@@ -242,6 +266,10 @@ bool MusicLibrary::scanShouldStop() const {
     return mDeadlineMs != 0 && monotonicMs() > mDeadlineMs;
 }
 
+void MusicLibrary::setDownloadsDir(const char* path) {
+    copyString(mDownloadsDir, sizeof(mDownloadsDir), path ? path : "");
+}
+
 void MusicLibrary::scan(const LeviTunesConfig& config) {
     mDeadlineMs = monotonicMs() + 20000;   // never scan for more than 20 s
     mCount = 0;
@@ -253,6 +281,8 @@ void MusicLibrary::scan(const LeviTunesConfig& config) {
         scanConfiguredPath(config.musicDirectories[i], config);
         if (mCount >= config.maxTracks || mCount >= MaxTracks) break;
     }
+    if (mDownloadsDir[0] && mCount < MaxTracks)
+        scanDirectory(mDownloadsDir, config, 0, true);
     removeEmptySources();
 }
 

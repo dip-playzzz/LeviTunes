@@ -1,6 +1,6 @@
 # LeviTunes
 
-> **Status: early development (1.4.3).** LeviTunes is the LeviMusic local
+> **Status: early development (1.4.5).** LeviTunes is the LeviMusic local
 > player plus a floating headphone button and an experimental **Online** source
 > (YouTube Music search and streaming, see below). Plans are in
 > [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
@@ -68,7 +68,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.4.3.levipack
+./package.sh          # -> LeviTunes_V1.4.5.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads
@@ -139,6 +139,19 @@ The source chip cycles: All music, your folders, **YT Songs**, **YT Albums**,
 - **Albums:** use the **YT Albums** chip, search, and tap an album to see its
   tracks. Albums and YouTube playlists also have a **...** menu with
   "Save as live playlist".
+
+## Covers and offline downloads
+
+- **Covers:** search results, albums, playlists and the player show the song's
+  cover. Covers are cached in `thumbs/` inside the mod folder.
+- **Download:** use the `...` menu of a song and pick **Download for offline**,
+  or tap **SAVE** next to the title of the song that is playing. A toast shows
+  when it is finished. Files go to `downloads/` in the mod folder as
+  `<video id>.m4a`, with the lyrics (`.lrc`), cover (`.jpg`) and title
+  (`.info`) next to them.
+- Downloaded songs appear in the library (source **downloads**) and play
+  without internet, with their lyrics. Delete them from the same `...` menu.
+- Downloads are for your own offline listening.
 
 ## Synced lyrics
 Tap the **song title or artwork** in the player strip (a small "LYRICS" label

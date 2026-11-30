@@ -24,6 +24,12 @@ public:
     bool pause();
     bool resume();
     void stop();
+    // True while a stream is being prepared (network wait).
+    bool loading() const { return mPreparing != 0; }
+    // Aborts a load in progress without waiting for it. Never blocks long.
+    void cancelLoad();
+    // True once if the last play attempt ended because it was cancelled.
+    bool takeCancelled();
     bool seekToMs(int positionMs);
     bool setVolume(float volume);
     bool setLooping(bool enabled);
@@ -51,6 +57,7 @@ private:
                      const char* operation, int fallback);
     void resetPlayer(jni::Env* env);
     void releasePlayerObject(jni::Env* env);
+    void cancelLoadLocked(jni::Env* env);
     void clearMethodCache();
     void lockState();
     bool tryLockState();
@@ -91,4 +98,8 @@ private:
     char mCurrentPath[512]{};
     Snapshot mLastSnapshot{};
     volatile int mStateLock{};
+    volatile int mPreparing{};
+    volatile int mCancel{};
+    volatile int mCancelledFlag{};
+    int mPrepGen{};
 };

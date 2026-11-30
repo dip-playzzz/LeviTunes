@@ -276,6 +276,11 @@ bool AndroidMediaPlayer::playAs(const char* path, const char* identity) {
     jni::EnvScope scope(mVm);
     jni::Env* env = scope.get();
     if (!env) { unlockState(); return false; }
+    if (mPreparing) {                 // a newer track replaces a loading one
+        cancelLoadLocked(env);
+        ++mPrepGen;                   // the old loader must not touch our state
+        mPreparing = 0;
+    }
 
     // Some vendor MediaPlayer implementations become unstable after repeated
     // reset/prepare/start cycles. Use a fresh Java MediaPlayer for every track
@@ -296,7 +301,43 @@ bool AndroidMediaPlayer::playAs(const char* path, const char* identity) {
     const bool sourceReady = invoke(env, mSetDataSource, &sourceArg,
                                     "MediaPlayer.setDataSource");
     jni::deleteLocalRef(env, javaPath);
-    if (!sourceReady || !invoke(env, mPrepare, nullptr, "MediaPlayer.prepare")) {
+    if (!sourceReady) {
+        releasePlayerObject(env);
+        unlockState();
+        return false;
+    }
+
+    // prepare() waits on the network and can take a long time. Run it with the
+    // state lock released, on a private reference, so stop/pause never block
+    // behind it. stop() cancels it by releasing the Java player.
+    jni::JObject prepPlayer = jni::newGlobalRef(env, mPlayer);
+    const jni::JMethodId prepMethod = mPrepare;
+    if (!prepPlayer || !prepMethod ||
+        jni::checkAndClearException(env, "NewGlobalRef(prepare)")) {
+        if (prepPlayer) jni::deleteGlobalRef(env, prepPlayer);
+        releasePlayerObject(env);
+        unlockState();
+        return false;
+    }
+    const int gen = ++mPrepGen;
+    mCancel = 0;
+    mCancelledFlag = 0;
+    mPreparing = 1;
+    unlockState();
+
+    jni::callVoidMethodA(env, prepPlayer, prepMethod, nullptr);
+    const bool prepared = !jni::checkAndClearException(env, "MediaPlayer.prepare");
+    jni::deleteGlobalRef(env, prepPlayer);
+    jni::checkAndClearException(env, "DeleteGlobalRef(prepare)");
+
+    lockState();
+    if (gen != mPrepGen) {            // a newer play call took over
+        unlockState();
+        return false;
+    }
+    mPreparing = 0;
+    if (!prepared || mCancel) {
+        if (mCancel) mCancelledFlag = 1;
         releasePlayerObject(env);
         unlockState();
         return false;
@@ -346,8 +387,39 @@ bool AndroidMediaPlayer::resume() {
     return true;
 }
 
+// Caller holds the state lock. Releasing the Java player makes a blocked
+// prepare() on another thread fail right away.
+void AndroidMediaPlayer::cancelLoadLocked(jni::Env* env) {
+    mCancel = 1;
+    if (env && mPlayer && mRelease) {
+        jni::callVoidMethodA(env, mPlayer, mRelease, nullptr);
+        jni::checkAndClearException(env, "MediaPlayer.release(cancel load)");
+    }
+}
+
+void AndroidMediaPlayer::cancelLoad() {
+    lockState();
+    if (mPreparing && mReady && mVm) {
+        jni::EnvScope scope(mVm);
+        if (scope.valid()) cancelLoadLocked(scope.get());
+    }
+    unlockState();
+}
+
+bool AndroidMediaPlayer::takeCancelled() {
+    const bool was = mCancelledFlag != 0;
+    mCancelledFlag = 0;
+    return was;
+}
+
 void AndroidMediaPlayer::stop() {
     lockState();
+    if (mPreparing && mReady && mVm) {
+        jni::EnvScope scope(mVm);
+        if (scope.valid()) cancelLoadLocked(scope.get());
+        unlockState();
+        return;
+    }
     mCurrentPath[0] = 0;
     if (mReady && mVm && mPlayer) {
         jni::EnvScope scope(mVm);

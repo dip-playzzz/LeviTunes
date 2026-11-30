@@ -7,6 +7,8 @@
 // callers poll().
 namespace ytclient {
 
+constexpr const char* ModVersion = "1.4.5";
+
 constexpr int MaxResults = 200;   // searches return 20; playlists up to 200
 
 // Result kinds.
@@ -28,6 +30,8 @@ struct Status {
 // Loads the helper dex files. Returns false (and fills `why`) when missing.
 bool init(const char* modRoot, char* why, usize whyCapacity);
 bool isReady();
+// False when the helper files are older than the mod (no covers / downloads).
+bool hasMediaSupport();
 // filter: 0 songs, 1 albums, 2 playlists.
 bool search(const char* query, int filter = 0);
 // False when the installed helper files are older than the mod (no albums /
@@ -55,5 +59,27 @@ bool lyrics(const char* artist, const char* title, int seconds);
 LyricsStatus lyricsPoll();
 bool lyricLine(int index, char* text, usize textCap, int& timeMs);
 bool lyricsMessage(char* out, usize capacity);
+
+// ---- covers ----------------------------------------------------------------
+// Cover URL of a search / list result; false when it has none.
+bool resultThumb(int index, char* out, usize capacity);
+// Saves the image at `url` to `destPath` in the background.
+bool thumbFetch(const char* url, const char* destPath);
+// Number of finished thumbFetch jobs; changes when new files may exist.
+int thumbsFinished();
+
+// ---- offline downloads ---------------------------------------------------------
+struct DownloadStatus {
+    int state;        // State (Idle until the first download)
+    int percent;      // 0..100 while Busy
+    char id[24];      // video id of the current / last download
+    char error[96];   // reason when Failed
+};
+// Saves <dir>/<id>.m4a plus .info, .jpg and .lrc next to it.
+bool download(const char* id, const char* dir, const char* title,
+              const char* artist, int seconds, const char* thumbUrl);
+DownloadStatus downloadPoll();
+// Loads synced lyrics from a saved .lrc file instead of the network.
+bool lyricsFromFile(const char* path);
 
 } // namespace ytclient

@@ -23,6 +23,8 @@ public:
     bool isOpen() const { return mOpen != 0; }
     // Called after the "Show floating button" setting changed.
     void onFloatingButtonSettingChanged();
+    // Opens the "What's new" card the next time the panel is shown.
+    void showChangelog();
 
 private:
     static bool touchThunk(int action, int pointerId, float x, float y);
@@ -72,6 +74,7 @@ private:
         int seconds;    // duration; track count for albums / playlists;
                         // list index for kind OiPlaylistRow
         int kind;       // OiSong, OiAlbum, OiYtList, OiPlaylistRow, OiLocal
+        char thumb[192];   // cover image URL ("" = derive from the video id)
     };
     enum { OiSong = 0, OiAlbum = 1, OiYtList = 2, OiPlaylistRow = 4, OiLocal = 5 };
     enum { ViewSearch = 0, ViewList = 1, ViewPlaylists = 2 };
@@ -98,6 +101,21 @@ private:
     void menuGeometry(float panelX, float panelY, float panelH, float scale,
                       float& x, float& y, float& w, float& h) const;
     void toast(const char* text);
+    void drawScreenToast();
+    void markVersionSeen();
+    // Covers (thumbnails) and offline downloads.
+    bool coverFor(const OnlineItem& item, char* imageId, usize capacity);
+    bool localCover(MusicTrack* track, bool allowEnsure);
+    bool downloadedPath(const char* videoId, char* out, usize capacity) const;
+    bool inDownloads(const char* path) const;
+    void downloadIdOf(const OnlineItem& item, char* out, usize capacity) const;
+    void queueDownload(const OnlineItem& item);
+    void startNextDownload();
+    void pollDownloadsUnlocked(bool& changed);
+    void deleteDownload(const OnlineItem& item);
+    bool downloadActiveFor(const char* videoId) const;
+    void launchOnlineThread(const char* url, const char* identity);
+    bool offlineLyricsPath(const char* key, char* out, usize capacity) const;
     void drawRowMenuDots(float centerX, float rowTop, float scale, bool pressed,
                          u32 color, u32 hoverColor);
     void restartLocal(const char* path);
@@ -130,6 +148,7 @@ private:
     void addLine(float x1, float y1, float x2, float y2,
                  float width, u32 color);
     void addText(float x, float y, float size, const char* text, u32 color);
+    void setCommandText(leviabi::NdkString& out, const char* text);
     void addTextCentered(float x, float y, float w, float h,
                          float size, const char* text, u32 color);
     void addTextRight(float rightX, float y, float size,
@@ -212,6 +231,40 @@ private:
     leviabi::ModuleInfo mModule{};
     leviabi::ConfigEntry mSettings[16]{};
     leviabi::DrawCommand mCommands[768]{};
+    struct DlJob {
+        char id[24];
+        char title[96];
+        char artist[64];
+        char thumb[192];
+        int seconds;
+    };
+    DlJob mDlQueue[8]{};
+    int mDlQueued{};
+    DlJob mDlCurrent{};
+    bool mDlActive{};
+    int mDlLastPercent{-1};
+    char mDownloadsDir[512]{};
+    char mThumbsDir[512]{};
+    struct CoverEntry {
+        u32 hash;
+        u8 state;        // 0 waiting for the file, 1 registered, 2 unusable
+        u8 requested;
+        int checkedTick;
+    };
+    CoverEntry mCovers[256]{};
+    int mCoverCount{};
+    int mCoverNext{};
+    int mCoverBudget{};      // image decodes allowed in this frame
+    int mEnsureBudget{};     // local tag reads allowed in this frame
+    int mThumbTick{};        // ytclient::thumbsFinished() last seen
+    bool mNeedRerender{};
+    bool mToastDrawn{};      // a toast pill is on the game screen
+    // Text longer than 22 bytes does not fit a short std::string, so it lives
+    // in a ring of slots that outlives the frame that drew it.
+    static constexpr int TextSlots = 192;
+    static constexpr int TextSlotBytes = 128;
+    char mTextPool[TextSlots][TextSlotBytes]{};
+    int mTextPoolNext{};
 
     AndroidMediaPlayer::Snapshot mSnapshot{};
     float mSpectrum[24]{};
@@ -308,11 +361,15 @@ private:
     char mOnlineStatus[112]{};
     PThread mOnlineThread{};
     bool mOnlineThreadStarted{};
+    long long mOnlineLoadStartMs{};
+    bool mLoadTimedOut{};
     volatile int mOnlineThreadState{};   // 0 idle, 1 running, 2 ok, 3 failed
     char mOnlineThreadUrl[4096]{};
     char mOnlineThreadIdentity[40]{};
     // Lyrics state.
     bool mShowLyrics{};
+    bool mShowChangelog{};     // the lyrics area shows "What's new" instead
+    bool mChangelogPending{};
     char mLyricsKey[512]{};       // identity of the track the lyrics belong to
     int mLyricsState{};           // ytclient::State
     int mLyricsCount{};
