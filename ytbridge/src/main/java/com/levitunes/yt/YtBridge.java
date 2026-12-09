@@ -86,7 +86,7 @@ public final class YtBridge {
     private YtBridge() {}
 
     public static boolean ping() { return true; }
-    public static String version() { return "1.4.6"; }
+    public static String version() { return "1.4.8"; }
 
     // ---- search -----------------------------------------------------------
 
@@ -175,6 +175,26 @@ public final class YtBridge {
         POOL.execute(() -> {
             try {
                 ensureInit();
+                String single = linkVideoId(link);
+                if (!single.isEmpty()) {
+                    // A link to one video: show it as a one-song list.
+                    StreamInfo video = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + single);
+                    Item one = new Item();
+                    one.kind = KIND_SONG;
+                    one.id = single;
+                    one.title = clean(video.getName(), 90);
+                    one.artist = clean(video.getUploaderName(), 60);
+                    long length = video.getDuration();
+                    one.seconds = length > 0 && length < 86400 ? (int) length : 0;
+                    one.thumb = pickThumb(video.getThumbnails());
+                    if (gen != searchGen) return;
+                    List<Item> single1 = new ArrayList<>();
+                    single1.add(one);
+                    listTitle = one.title;
+                    results = single1;
+                    searchState = DONE;
+                    return;
+                }
                 String url = normalizeListUrl(link);
                 PlaylistInfo info = PlaylistInfo.getInfo(url);
                 List<Item> out = new ArrayList<>();
@@ -200,10 +220,31 @@ public final class YtBridge {
                 searchState = out.isEmpty() ? ERROR : DONE;
             } catch (Throwable t) {
                 if (gen != searchGen) return;
-                error = describe(t);
+                String text = describe(t);
+                error = text.contains("not accepted")
+                        ? "That link is not a playlist or album" : text;
                 searchState = ERROR;
             }
         });
+    }
+
+    /** Video id of a link to a single video (no list=), or "". */
+    private static String linkVideoId(String link) {
+        String s = link == null ? "" : link.trim();
+        if (!s.startsWith("http") || s.contains("list=")) return "";
+        String id;
+        int at = s.indexOf("youtu.be/");
+        if (at >= 0) id = s.substring(at + 9);
+        else if ((at = s.indexOf("/shorts/")) >= 0) id = s.substring(at + 8);
+        else id = videoId(s);
+        int end = 0;
+        while (end < id.length()) {
+            char c = id.charAt(end);
+            if (Character.isLetterOrDigit(c) || c == '_' || c == '-') end++;
+            else break;
+        }
+        id = id.substring(0, end);
+        return id.length() == 11 ? id : "";
     }
 
     private static void addTracks(List<Item> out, List<StreamInfoItem> items, String fallbackArtist) {

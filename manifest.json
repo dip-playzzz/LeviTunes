@@ -2,7 +2,10 @@
     "type": "preload-native",
     "name": "LeviTunes",
     "author": "dip-playzzz",
-    "version": "1.4.6",
+    "version": "1.4.8",
     "entry": "liblevi_tunes.so",
-    "minecraft_versions": []
+    "minecraft_versions": [
+        "1.2x.xx.x",
+        "2x.xx"
+    ]
 }

@@ -2514,8 +2514,8 @@ void NativeMusicUi::renderUnlocked() {
 
     if (mShowLyrics && mShowChangelog) {
         static const char* const lines[] = {
-            "Fixed: songs that need a long time to load play again",
-            "Load time limit is now 90 s; songs start faster (prefetch)",
+            "A link to one video now opens that song in the list",
+            "Songs that load slowly play again (limit 90 s); faster start",
             "Album covers and thumbnails in lists and the player",
             "Download songs for offline use: SAVE or the ... menu",
             "Lyrics are saved with the download and work offline",

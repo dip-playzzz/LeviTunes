@@ -3,6 +3,16 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.4.8
+- Pasting a link to a single video (youtu.be, watch?v=, shorts) in the playlist
+  view now shows that song so you can play or save it. Before, it failed with
+  "URL not accepted". Other bad links say "That link is not a playlist or album".
+- Downloads are saved in `.../Android/media/<launcher>/LeviTunes/downloads/`.
+
+## 1.4.7
+- The manifest now lists the supported Minecraft versions as patterns:
+  `1.2x.xx.x` and `2x.xx` (before, the list was empty, meaning no limit).
+
 ## 1.4.6
 - Fixed: the 15 second load limit added in 1.4.5 stopped songs that take
   longer to open from playing. The limit is now 90 seconds. Stop still cancels

@@ -16,6 +16,6 @@
   "notes": [
     "Verified exports: GetPreloaderInput, pl_hook, pl_unhook, pl::modmenu::{registerModule,unregisterModule,setModuleEnabled,submitDrawCommands,registerImage}, ExternalModBridge nativeSetExternalModConfig/nativeToggleExternalMod.",
     "DWARF member offsets of DrawCommand (text@40, fontId@64, imageId@88) and ModuleInfo (configs@104, onToggle@128, onConfigChanged@176, onKeybind@224) match include/LeviAbi.hpp.",
-    "LeviTunes does not link or patch libminecraftpe.so, so it has no Minecraft build dependency; manifest minecraft_versions is empty (no version restriction)."
+    "LeviTunes does not link or patch libminecraftpe.so, so it has no Minecraft build dependency; manifest minecraft_versions lists the patterns 1.2x.xx.x and 2x.xx (as of 1.4.7)."
   ]
 }
