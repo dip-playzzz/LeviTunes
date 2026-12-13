@@ -102,6 +102,9 @@ private:
                       float& x, float& y, float& w, float& h) const;
     void toast(const char* text);
     void drawScreenToast();
+    void drawLyrics3d(float x, float y, float w, float h, float s,
+                      int current, const char* hint);
+    bool lyricsAnimating() const;
     void markVersionSeen();
     // Covers (thumbnails) and offline downloads.
     bool coverFor(const OnlineItem& item, char* imageId, usize capacity);
@@ -327,6 +330,9 @@ private:
     volatile int mLyrPointerId{-1};
     bool mLyrPositionValid{};
     int mLastLyrSig{-1};
+    int mLyr3dCur{-2};
+    int mLyr3dPrev{-1};
+    long long mLyr3dStartMs{};
     // Online source state.
     bool mOnline{};
     int mOnlineView{};          // ViewSearch / ViewList / ViewPlaylists

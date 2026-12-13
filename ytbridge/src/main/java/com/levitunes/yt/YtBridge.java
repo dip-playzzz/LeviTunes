@@ -86,7 +86,7 @@ public final class YtBridge {
     private YtBridge() {}
 
     public static boolean ping() { return true; }
-    public static String version() { return "1.4.8"; }
+    public static String version() { return "1.5.1"; }
 
     // ---- search -----------------------------------------------------------
 

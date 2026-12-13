@@ -1,6 +1,6 @@
 # LeviTunes
 
-> **Status: early development (1.4.8).** LeviTunes is the LeviMusic local
+> **Status: early development (1.5.1).** LeviTunes is the LeviMusic local
 > player plus a floating headphone button and an experimental **Online** source
 > (YouTube Music search and streaming, see below). Plans are in
 > [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
@@ -68,7 +68,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.4.8.levipack
+./package.sh          # -> LeviTunes_V1.5.1.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads
@@ -182,3 +182,10 @@ The OfflineMusicPlayer author (TheRealBatu) has given written permission to
 release this tree under the GPLv3, see
 [docs/PERMISSION-OfflineMusicPlayer.txt](docs/PERMISSION-OfflineMusicPlayer.txt).
 Consider asking him to also confirm it publicly (for example on his repo).
+
+## 3D lyrics
+
+Turn on **Show Lyrics On Screen**, then set **Lyrics Style** to **3D** in the Mod
+Menu. The 3D look is drawn with flat shapes only (the mod cannot draw inside the
+game world), so it is a faked depth: stacked copies of the text give it
+thickness, and the lines roll like a drum. Open the panel to drag the lyrics.

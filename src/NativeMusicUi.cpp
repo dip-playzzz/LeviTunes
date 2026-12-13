@@ -262,6 +262,8 @@ void NativeMusicUi::initializeSettingsEntries() {
     char limit[8]{};
     char uiMode[4]{};
     char loop[4]{};
+    char lyricsStyle[4]{};
+    snprintf(lyricsStyle, sizeof(lyricsStyle), "%d", mConfig->config().lyricsStyle);
     snprintf(volume, sizeof(volume), "%d", mConfig->config().volumePercent);
     snprintf(opacity, sizeof(opacity), "%d",
              mConfig->config().uiOpacityPercent);
@@ -299,6 +301,9 @@ void NativeMusicUi::initializeSettingsEntries() {
     setConfigEntry(mSettings[mSettingCount++], "show_lyrics_overlay",
                    "Show Lyrics On Screen", leviabi::ConfigType::Toggle,
                    mConfig->config().showLyricsOverlay ? "true" : "false");
+    setConfigEntry(mSettings[mSettingCount++], "lyrics_style",
+                   "Lyrics Style", leviabi::ConfigType::Radio, lyricsStyle,
+                   "Normal,3D");
     setConfigEntry(mSettings[mSettingCount++], "pause_playback",
                    "Pause Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
@@ -515,6 +520,8 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
                     if (self->lyricsWanted())
                         btnSig |= (self->mLyricsState << 3) |
                                   ((self->currentLyricIndex() + 1) << 6);
+                    if (self->lyricsWanted() && self->lyricsAnimating())
+                        btnSig |= static_cast<int>((monotonicMs() / 40) & 0xFF) << 23;
                     if (btnSig != self->mLastBtnSig) {
                         self->mLastBtnSig = btnSig;
                         self->renderUnlocked();
@@ -530,7 +537,10 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
                     const int sig = (self->mSnapshot.playing ? 1 : 0) |
                                     (self->mSnapshot.paused ? 2 : 0) |
                                     (self->mSnapshot.hasMedia ? 4 : 0) |
-                                    ((self->mSnapshot.positionMs / 1000) << 3);
+                                    ((self->mSnapshot.positionMs / 1000) << 3) |
+                                    ((self->lyricsWanted() && self->lyricsAnimating())
+                                         ? static_cast<int>((monotonicMs() / 40) & 0x7F) << 24
+                                         : 0);
                     if (sig != self->mLastUiSig) {
                         self->mLastUiSig = sig;
                         redraw = true;
@@ -2514,7 +2524,7 @@ void NativeMusicUi::renderUnlocked() {
 
     if (mShowLyrics && mShowChangelog) {
         static const char* const lines[] = {
-            "A link to one video now opens that song in the list",
+            "New: 3D lyrics (Mod Menu > Lyrics Style): extruded text on a rolling drum",
             "Songs that load slowly play again (limit 90 s); faster start",
             "Album covers and thumbnails in lists and the player",
             "Download songs for offline use: SAVE or the ... menu",
@@ -3140,21 +3150,110 @@ void NativeMusicUi::addLyricLine(float centerX, float y, float size,
         if (!space) break;
         *space = 0;
     }
-    const float spaceWidth = size * 0.30f;
-    float x = centerX - minFloat(estimateTextWidth(line, size), maxWidth) * 0.5f;
-    usize cursor = 0;
-    while (line[cursor]) {
-        while (line[cursor] == ' ') ++cursor;
-        char word[48]{};
-        usize n = 0;
-        while (line[cursor] && line[cursor] != ' ' && n + 1 < sizeof(word))
-            word[n++] = line[cursor++];
-        word[n] = 0;
-        if (!word[0]) break;
-        const float width = estimateTextWidth(word, size);
-        if (n > 22) addTextFlow(x, y, size, word, width + size, color);
-        else addText(x, y, size, word, color);
-        x += width + spaceWidth;
+    // One command for the whole line: no word gaps to estimate.
+    addText(centerX - minFloat(estimateTextWidth(line, size), maxWidth) * 0.5f,
+            y, size, line, color);
+}
+
+// Sine for the 3D drum (the mod does not link libm). x in radians, |x| <= pi.
+static float sineApprox(float x) {
+    const float pi = 3.14159265f;
+    while (x > pi) x -= 2.0f * pi;
+    while (x < -pi) x += 2.0f * pi;
+    const float ax = x < 0.0f ? -x : x;
+    float y = 1.27323954f * x - 0.405284735f * x * ax;
+    const float ay = y < 0.0f ? -y : y;
+    return 0.225f * (y * ay - y) + y;
+}
+
+static u32 withAlpha(u32 color, float alpha) {
+    if (alpha < 0.0f) alpha = 0.0f;
+    if (alpha > 1.0f) alpha = 1.0f;
+    const u32 a = static_cast<u32>(static_cast<float>(color >> 24) * alpha);
+    return (color & 0x00FFFFFFu) | (a << 24);
+}
+
+static u32 mixColor(u32 from, u32 to, float t) {
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    u32 out = 0xFF000000u;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        const float a = static_cast<float>((from >> shift) & 0xFFu);
+        const float b = static_cast<float>((to >> shift) & 0xFFu);
+        out |= static_cast<u32>(a + (b - a) * t) << shift;
+    }
+    return out;
+}
+
+bool NativeMusicUi::lyricsAnimating() const {
+    return mConfig && mConfig->config().lyricsStyle == 1 &&
+           mLyr3dPrev >= 0 && monotonicMs() - mLyr3dStartMs < 340;
+}
+
+// 3D lyrics: the lines sit on a drum that rolls toward the viewer. The line in
+// front is large and extruded (stacked darker copies give it thickness); lines
+// further round the drum shrink, dim and lose their thickness.
+void NativeMusicUi::drawLyrics3d(float x, float y, float w, float h, float s,
+                                 int current, const char* hint) {
+    const long long now = monotonicMs();
+    if (current != mLyr3dCur) {
+        mLyr3dPrev = mLyr3dCur;
+        mLyr3dCur = current;
+        mLyr3dStartMs = now;
+    }
+    float roll = 0.0f;   // lines still to roll before the current one is in front
+    if (mLyr3dPrev >= 0 && current >= 0 && mLyr3dPrev != current &&
+        now - mLyr3dStartMs < 340) {
+        float t = static_cast<float>(now - mLyr3dStartMs) / 340.0f;
+        const float inv = 1.0f - t;
+        const float eased = 1.0f - inv * inv * inv;   // ease out
+        int jump = current - mLyr3dPrev;
+        if (jump > 3) jump = 3;
+        if (jump < -3) jump = -3;
+        roll = static_cast<float>(jump) * (1.0f - eased);
+    }
+
+    const float cx = x + w * 0.5f;
+    const float cy = y + h * 0.5f;
+    const float step = 0.62f;                 // radians between lines
+    const float radius = h * 0.50f;
+    const float baseSize = maxFloat(13.0f, 22.0f * s);
+    const u32 dark = 0xFF06201Au;
+    const u32 accent = 0xFF2FB787u;
+
+    if (hint) {
+        const float size = baseSize;
+        for (int k = 6; k >= 1; --k)
+            addLyricLine(cx + k * 0.8f * s, cy - size * 0.5f + k * 1.0f * s, size,
+                         hint, w, mixColor(dark, accent, 1.0f - k / 6.0f));
+        addLyricLine(cx, cy - size * 0.5f, size, hint, w, 0xFFFFFFFFu);
+        return;
+    }
+    if (current < 0 || mLyricsCount <= 0) return;
+
+    // Back to front, so the front line is drawn last.
+    static const int order[7] = {-3, 3, -2, 2, -1, 1, 0};
+    for (int o = 0; o < 7; ++o) {
+        const int index = current + order[o];
+        if (index < 0 || index >= mLyricsCount) continue;
+        const float angle = (static_cast<float>(order[o]) + roll) * step;
+        const float z = sineApprox(angle + 1.5707963f);       // cos
+        if (z < 0.15f) continue;
+        const float rise = sineApprox(angle);
+        const float z2 = z * z;
+        const float size = baseSize * (0.45f + 0.55f * z2);
+        const float alpha = z > 1.0f ? 1.0f : z;
+        const float lineY = cy + radius * rise - size * 0.5f;
+        const char* text = mLyrics[index].text;
+        const int layers = static_cast<int>(6.0f * z2 * z2 + 0.5f);
+        for (int k = layers; k >= 1; --k) {
+            const u32 layer = mixColor(dark, accent, 1.0f - (static_cast<float>(k) - 1.0f) /
+                                                        (layers > 1 ? static_cast<float>(layers - 1) : 1.0f));
+            addLyricLine(cx + k * 0.8f * s, lineY + k * 1.0f * s, size, text, w,
+                         withAlpha(layer, alpha));
+        }
+        addLyricLine(cx, lineY, size, text, w,
+                     withAlpha(order[o] == 0 && roll == 0.0f ? 0xFFFFFFFFu : 0xFFE6F6EFu, alpha));
     }
 }
 
@@ -4114,7 +4213,7 @@ void NativeMusicUi::calculateLyricsLayout(float& x, float& y, float& w,
     const float screenH = static_cast<float>(mViewportHeight);
     s = clampFloat(mConfig->config().uiScalePercent / 100.0f, 0.5f, 1.4f);
     w = minFloat(screenW * 0.62f, 1000.0f * s);
-    h = 52.0f * s;
+    h = (mConfig->config().lyricsStyle == 1 ? 112.0f : 52.0f) * s;
     if (!mLyrPositionValid) {
         if (mConfig->config().uiLyricsPositionSaved) {
             mLyrX = static_cast<float>(mConfig->config().uiLyricsX);
@@ -4156,6 +4255,11 @@ void NativeMusicUi::drawLyricsOverlay() {
     if (editMode) {
         // Faint frame so the draggable area is visible while arranging.
         addRect(x, y, w, h, dragging ? 0x5052E3A4u : 0x30FFFFFFu, 8.0f * s);
+    }
+
+    if (mConfig->config().lyricsStyle == 1) {
+        drawLyrics3d(x, y, w, h, s, mLyricsState == ytclient::Done ? current : -1, hint);
+        return;
     }
 
     const float cx = x + w * 0.5f;

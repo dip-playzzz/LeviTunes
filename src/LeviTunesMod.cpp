@@ -80,6 +80,9 @@ void LeviTunesMod::applySetting(const char* key, const char* value) {
         mConfig.setShowLyricsOverlay(parseSettingBool(
             value, mConfig.config().showLyricsOverlay));
         mUi.onFloatingButtonSettingChanged();
+    } else if (strcmp(key, "lyrics_style") == 0) {
+        mConfig.setLyricsStyle(parseSettingInt(value, mConfig.config().lyricsStyle));
+        mUi.redraw();
     } else if (strcmp(key, "pause_playback") == 0) {
         mPlayer.pause();
         mUi.redraw();

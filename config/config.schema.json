@@ -92,6 +92,13 @@
       "type": "boolean",
       "default": false
     },
+    "lyrics_style": {
+      "description": "On-screen lyrics look: 0 = normal, 1 = 3D (extruded text on a rolling drum).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0
+    },
     "ui_lyrics_x": {
       "description": "Auto-saved lyrics overlay X position in screen pixels.",
       "type": "integer",

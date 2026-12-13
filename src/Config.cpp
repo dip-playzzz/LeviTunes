@@ -48,6 +48,7 @@ void ConfigManager::defaults() {
     mConfig.uiButtonY = 0;
     mConfig.uiButtonPositionSaved = false;
     mConfig.showLyricsOverlay = false;
+    mConfig.lyricsStyle = 0;
     mConfig.uiLyricsX = 0;
     mConfig.uiLyricsY = 0;
     mConfig.uiLyricsPositionSaved = false;
@@ -233,6 +234,8 @@ void ConfigManager::load() {
         json, "ui_button_position_saved", false);
     mConfig.showLyricsOverlay = parseBoolean(
         json, "show_lyrics_overlay", false);
+    mConfig.lyricsStyle = parseInteger(json, "lyrics_style", 0);
+    if (mConfig.lyricsStyle < 0 || mConfig.lyricsStyle > 1) mConfig.lyricsStyle = 0;
     mConfig.uiLyricsX = parseInteger(json, "ui_lyrics_x", mConfig.uiLyricsX);
     mConfig.uiLyricsY = parseInteger(json, "ui_lyrics_y", mConfig.uiLyricsY);
     if (mConfig.uiLyricsX < 0) mConfig.uiLyricsX = 0;
@@ -282,6 +285,7 @@ void ConfigManager::writeConfig() {
                    "  \"ui_button_y\": %d,\n"
                    "  \"ui_button_position_saved\": %s,\n"
                    "  \"show_lyrics_overlay\": %s,\n"
+                   "  \"lyrics_style\": %d,\n"
                    "  \"ui_lyrics_x\": %d,\n"
                    "  \"ui_lyrics_y\": %d,\n"
                    "  \"ui_lyrics_position_saved\": %s\n}\n",
@@ -299,6 +303,7 @@ void ConfigManager::writeConfig() {
                    mConfig.uiButtonX, mConfig.uiButtonY,
                    mConfig.uiButtonPositionSaved ? "true" : "false",
                    mConfig.showLyricsOverlay ? "true" : "false",
+                   mConfig.lyricsStyle,
                    mConfig.uiLyricsX, mConfig.uiLyricsY,
                    mConfig.uiLyricsPositionSaved ? "true" : "false");
     write(fd, json, static_cast<usize>(at));
@@ -362,6 +367,12 @@ void ConfigManager::setMaxTracks(int value) {
     if (value < 1) value = 1;
     if (value > 1024) value = 1024;
     mConfig.maxTracks = value;
+    writeConfig();
+}
+
+void ConfigManager::setLyricsStyle(int value) {
+    if (value < 0 || value > 1) value = 0;
+    mConfig.lyricsStyle = value;
     writeConfig();
 }
 

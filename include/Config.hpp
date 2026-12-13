@@ -35,6 +35,7 @@ struct LeviTunesConfig {
 
     // Synced lyrics drawn on the game screen (above the hotbar).
     bool showLyricsOverlay;
+    int lyricsStyle;      // 0 = normal, 1 = 3D (extruded, rolling)
     int uiLyricsX;
     int uiLyricsY;
     bool uiLyricsPositionSaved;
@@ -54,6 +55,7 @@ public:
     void setUiMode(int mode);
     void setMaxTracks(int maxTracks);
     void setLoopMode(int loopMode);
+    void setLyricsStyle(int style);
     void setShuffleEnabled(bool enabled);
     void setShowFloatingButton(bool enabled);
     void saveButtonPosition(int buttonX, int buttonY, bool positionSaved);

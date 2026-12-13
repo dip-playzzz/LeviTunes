@@ -3,6 +3,13 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.5.1
+- New: 3D on-screen lyrics. Pick **Lyrics Style: 3D** in the Mod Menu. The
+  current line is drawn as thick, extruded text; the other lines sit on a drum
+  that rolls as the song moves, shrinking and fading toward the back. **Normal**
+  keeps the flat look and stays the default.
+- On-screen lyric lines are now drawn as one piece (no gaps between words).
+
 ## 1.4.8
 - Pasting a link to a single video (youtu.be, watch?v=, shorts) in the playlist
   view now shows that song so you can play or save it. Before, it failed with
