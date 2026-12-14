@@ -1,0 +1,16 @@
+Permission note: LiquidGlass (STRV)
+===================================
+
+Project: LiquidGlass, a LeviLauncher mod by STRV (manifest id "liquid-glass",
+version 1.0.0). It has no license file.
+
+STRV told dip-playzzz (the author of LeviTunes) that he does not want to write
+anything formal and that LeviTunes may use his work. This note records that
+verbal permission, as relayed by dip-playzzz on 14 December 2026.
+
+What this covers: using ideas and, if needed, code from LiquidGlass in LeviTunes,
+which is released under the GNU General Public License v3.0. LeviTunes credits
+STRV in README.md and NOTICE.md. This does not change the license of the
+original LiquidGlass project.
+
+Proof: dip-playzzz may add a screenshot of STRV's confirmation here.

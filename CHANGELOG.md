@@ -3,6 +3,13 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.6.0
+- New: **UI Style** in the Mod Menu, **Classic** (default, unchanged) or
+  **Glass**: a translucent liquid-glass panel with a bright rim, gloss band,
+  soft shadows, glowing play button and seek knob. Pop-up menus stay readable.
+  Credit: look inspired by STRV's LiquidGlass, used with his permission.
+- The Mod Menu now uses all 16 setting slots.
+
 ## 1.5.1
 - New: 3D on-screen lyrics. Pick **Lyrics Style: 3D** in the Mod Menu. The
   current line is drawn as thick, extruded text; the other lines sit on a drum

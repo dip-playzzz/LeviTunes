@@ -374,6 +374,7 @@ private:
     char mOnlineThreadIdentity[40]{};
     // Lyrics state.
     bool mShowLyrics{};
+    bool mGlass{};             // UI Style = Glass (set each frame in renderUnlocked)
     bool mShowChangelog{};     // the lyrics area shows "What's new" instead
     bool mChangelogPending{};
     char mLyricsKey[512]{};       // identity of the track the lyrics belong to

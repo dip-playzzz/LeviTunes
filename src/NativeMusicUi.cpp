@@ -304,6 +304,11 @@ void NativeMusicUi::initializeSettingsEntries() {
     setConfigEntry(mSettings[mSettingCount++], "lyrics_style",
                    "Lyrics Style", leviabi::ConfigType::Radio, lyricsStyle,
                    "Normal,3D");
+    char uiStyle[4]{};
+    snprintf(uiStyle, sizeof(uiStyle), "%d", mConfig->config().uiStyle);
+    setConfigEntry(mSettings[mSettingCount++], "ui_style",
+                   "UI Style", leviabi::ConfigType::Radio, uiStyle,
+                   "Classic,Glass");
     setConfigEntry(mSettings[mSettingCount++], "pause_playback",
                    "Pause Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
@@ -988,6 +993,20 @@ void NativeMusicUi::stepFling() {
 void NativeMusicUi::addRaised(float x, float y, float w, float h,
                               float radius, float scale, u32 face,
                               u32 darkEdge, u32 lightEdge) {
+    if (mGlass) {
+        // Glass: soft shadow below, bright rim, translucent face, gloss band.
+        addRect(x + 3.0f * scale, y + h - 1.0f * scale, w - 6.0f * scale,
+                3.5f * scale, 0x30000000u, 2.0f * scale);
+        addRect(x, y, w, h, 0x46FFFFFFu, radius);
+        const float rim = 1.2f * scale;
+        addRect(x + rim, y + rim, w - rim * 2.0f, h - rim * 2.0f, face,
+                maxFloat(radius - rim, 1.0f));
+        const float gh = minFloat(h * 0.42f, 18.0f * scale);
+        addRect(x + radius * 0.6f + rim, y + rim + 0.5f * scale,
+                w - radius * 1.2f - rim * 2.0f, gh, 0x18FFFFFFu,
+                minFloat(gh * 0.5f, radius));
+        return;
+    }
     addRect(x + 2.0f * scale, y + 3.0f * scale, w, h, darkEdge, radius);
     addRect(x - 1.5f * scale, y - 1.5f * scale, w, h, lightEdge, radius);
     addRect(x, y, w, h, face, radius);
@@ -2181,11 +2200,6 @@ void NativeMusicUi::renderUnlocked() {
 
     // --- palette (LeviVC-style soft dark surfaces, mint accent) -----------
     const bool dark = useDarkTheme();
-    const u32 cardC     = dark ? 0xFA1B1E25u : 0xFAE9ECF2u;
-    const u32 raisedC   = dark ? 0xFF21252Du : 0xFFF3F5F9u;
-    const u32 insetC    = dark ? 0xFF15181Eu : 0xFFDCE0E8u;
-    const u32 selC      = dark ? 0xFF272C36u : 0xFFFFFFFFu;
-    const u32 hoverC    = dark ? 0xFF20242Cu : 0xFFE0E4EBu;
     const u32 textC     = dark ? 0xFFF2F4F8u : 0xFF1B1E25u;
     const u32 softC     = dark ? 0xFFD5D9E2u : 0xFF2B303Au;
     const u32 mutedC    = dark ? 0xFF8B92A3u : 0xFF5B6272u;
@@ -2196,6 +2210,20 @@ void NativeMusicUi::renderUnlocked() {
     const u32 amber     = dark ? 0xFFF2B84Au : 0xFFC98A12u;
     const u32 edgeDark  = dark ? 0x99050709u : 0x33000000u;
     const u32 edgeLight = dark ? 0x12FFFFFFu : 0xAAFFFFFFu;
+    mGlass = mConfig->config().uiStyle == 1;
+    // Glass style: translucent veils instead of solid surfaces.
+    const u32 cardC     = mGlass ? (dark ? 0xB8101319u : 0xB0EEF2F8u)
+                                 : (dark ? 0xFA1B1E25u : 0xFAE9ECF2u);
+    const u32 raisedC   = mGlass ? (dark ? 0x30FFFFFFu : 0x70FFFFFFu)
+                                 : (dark ? 0xFF21252Du : 0xFFF3F5F9u);
+    const u32 insetC    = mGlass ? (dark ? 0x40000000u : 0x28000000u)
+                                 : (dark ? 0xFF15181Eu : 0xFFDCE0E8u);
+    const u32 selC      = mGlass ? (dark ? 0x22FFFFFFu : 0x80FFFFFFu)
+                                 : (dark ? 0xFF272C36u : 0xFFFFFFFFu);
+    const u32 hoverC    = mGlass ? (dark ? 0x3AFFFFFFu : 0x40FFFFFFu)
+                                 : (dark ? 0xFF20242Cu : 0xFFE0E4EBu);
+    const u32 menuC     = mGlass ? (dark ? 0xF2181B22u : 0xF2EEF1F6u)
+                                 : raisedC;
     const u32 accentSoft = (accent & 0x00FFFFFFu) | 0x30000000u;
 
     const float titleFont = maxFloat(14.0f, 22.0f * s);
@@ -2210,11 +2238,26 @@ void NativeMusicUi::renderUnlocked() {
         __atomic_load_n(&mOnlineThreadState, __ATOMIC_ACQUIRE) == 1;
 
     // --- card -------------------------------------------------------------
-    addRect(panelX + 3 * s, panelY + 7 * s, panelW, panelH,
-            dark ? 0x55000000u : 0x33000000u, 24 * s);
-    addRect(panelX, panelY, panelW, panelH, cardC, 22 * s);
-    addRect(panelX + 24 * s, panelY + 1 * s, panelW - 48 * s, 1 * s,
-            edgeLight, 0.5f * s);
+    if (mGlass) {
+        // Soft shadow only below the card (a full shadow would show through).
+        addRect(panelX + 12 * s, panelY + panelH - 3 * s, panelW - 24 * s,
+                12 * s, dark ? 0x38000000u : 0x22000000u, 10 * s);
+        addRect(panelX, panelY, panelW, panelH, dark ? 0x58FFFFFFu : 0x90FFFFFFu,
+                22 * s);
+        addRect(panelX + 1.5f * s, panelY + 1.5f * s, panelW - 3 * s,
+                panelH - 3 * s, cardC, 20.5f * s);
+        // Gloss band across the top of the card.
+        addRect(panelX + 16 * s, panelY + 3 * s, panelW - 32 * s, 40 * s,
+                dark ? 0x12FFFFFFu : 0x30FFFFFFu, 18 * s);
+        addRect(panelX + 28 * s, panelY + 2 * s, panelW - 56 * s, 1.2f * s,
+                dark ? 0x70FFFFFFu : 0xE0FFFFFFu, 0.6f * s);
+    } else {
+        addRect(panelX + 3 * s, panelY + 7 * s, panelW, panelH,
+                dark ? 0x55000000u : 0x33000000u, 24 * s);
+        addRect(panelX, panelY, panelW, panelH, cardC, 22 * s);
+        addRect(panelX + 24 * s, panelY + 1 * s, panelW - 48 * s, 1 * s,
+                edgeLight, 0.5f * s);
+    }
 
     // --- header -----------------------------------------------------------
     addRect(panelX + 14 * s, panelY + 15 * s, 30 * s, 30 * s, accent, 9 * s);
@@ -2524,13 +2567,13 @@ void NativeMusicUi::renderUnlocked() {
 
     if (mShowLyrics && mShowChangelog) {
         static const char* const lines[] = {
-            "New: 3D lyrics (Mod Menu > Lyrics Style): extruded text on a rolling drum",
+            "New: Glass look (Mod Menu > UI Style): translucent liquid-glass panel",
+            "3D lyrics (Mod Menu > Lyrics Style): extruded text on a rolling drum",
             "Songs that load slowly play again (limit 90 s); faster start",
             "Album covers and thumbnails in lists and the player",
             "Download songs for offline use: SAVE or the ... menu",
             "Lyrics are saved with the download and work offline",
             "Stopping a song while it loads no longer freezes the game",
-            "Credit spelling: TheRealBatu",
         };
         char heading[40]{};
         snprintf(heading, sizeof(heading), "What's new in %s", ytclient::ModVersion);
@@ -2697,7 +2740,11 @@ void NativeMusicUi::renderUnlocked() {
         const bool active = (controlIds[i] == ControlShuffle && shuffleOn) ||
                             (controlIds[i] == ControlLoop && loopMode != 0);
         if (controlIds[i] == ControlPlayPause) {
-            addCircle(cx + 1 * s, controlY + 2.5f * s, r, edgeDark);
+            if (mGlass) {
+                addCircle(cx, controlY, r + 5 * s, 0x1A000000u | (accent & 0x00FFFFFFu));
+                addCircle(cx, controlY, r + 2.5f * s, 0x30000000u | (accent & 0x00FFFFFFu));
+            }
+            addCircle(cx + 1 * s, controlY + 2.5f * s, r, mGlass ? 0x30000000u : edgeDark);
             addCircle(cx, controlY, r, pressed ? accentDn : accent);
         } else if (pressed) {
             addCircle(cx, controlY, r, insetC);
@@ -2732,6 +2779,10 @@ void NativeMusicUi::renderUnlocked() {
     if (progress > 0.0f)
         addRect(seekX, barY - 2 * s, maxFloat(4 * s, seekW * progress),
                 4 * s, accent, 2 * s);
+    if (mGlass)
+        addCircle(seekX + seekW * progress, barY,
+                  (mPressedControl == ControlSeek ? 11.0f : 8.5f) * s,
+                  0x30000000u | (accent & 0x00FFFFFFu));
     addCircle(seekX + seekW * progress, barY,
               (mPressedControl == ControlSeek ? 7.0f : 5.0f) * s, textC);
 
@@ -2754,7 +2805,7 @@ void NativeMusicUi::renderUnlocked() {
         float mx{}, my{}, mw{}, mh{};
         menuGeometry(panelX, panelY, panelH, s, mx, my, mw, mh);
         addRect(mx + 2 * s, my + 4 * s, mw, mh, dark ? 0x66000000u : 0x33000000u, 14 * s);
-        addRaised(mx, my, mw, mh, 14 * s, s, raisedC, edgeDark, edgeLight);
+        addRaised(mx, my, mw, mh, 14 * s, s, menuC, edgeDark, edgeLight);
         float itemTop = my + 4 * s;
         if (mMenuMode == 1) {
             addText(mx + 14 * s, my + 8 * s, smallFont, "ADD TO PLAYLIST", mutedC);

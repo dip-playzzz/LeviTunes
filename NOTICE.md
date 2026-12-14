@@ -15,6 +15,13 @@ General Public License v3.0 (see LICENSE).
   The permission does not change the license of the original
   OfflineMusicPlayer project.
 
+- **LiquidGlass** by STRV: the liquid-glass look (translucent tint, rim light,
+  gloss) is inspired by his LeviLauncher mod. STRV allowed LeviTunes to use his
+  work (verbal permission, relayed by dip-playzzz), see
+  [docs/PERMISSION-LiquidGlass.txt](docs/PERMISSION-LiquidGlass.txt). The mod's
+  own code is not copied in 1.6.0; the effect is redrawn with LeviTunes' own
+  draw commands. If any of his code is added later, keep his name in that file.
+
 ## Dependencies
 - NewPipeExtractor (GPLv3): YouTube search and stream extraction. Built from
   the `ytbridge/` project and shipped as dex files; it brings its own

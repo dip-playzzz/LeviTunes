@@ -1,6 +1,6 @@
 # LeviTunes
 
-> **Status: early development (1.5.1).** LeviTunes is the LeviMusic local
+> **Status: early development (1.6.0).** LeviTunes is the LeviMusic local
 > player plus a floating headphone button and an experimental **Online** source
 > (YouTube Music search and streaming, see below). Plans are in
 > [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
@@ -68,7 +68,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.5.1.levipack
+./package.sh          # -> LeviTunes_V1.6.0.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads
@@ -182,6 +182,19 @@ The OfflineMusicPlayer author (TheRealBatu) has given written permission to
 release this tree under the GPLv3, see
 [docs/PERMISSION-OfflineMusicPlayer.txt](docs/PERMISSION-OfflineMusicPlayer.txt).
 Consider asking him to also confirm it publicly (for example on his repo).
+
+## Glass UI
+
+Set **UI Style** to **Glass** in the Mod Menu to get the liquid-glass look:
+a translucent panel with a bright rim, a gloss band, soft shadows and a glowing
+play button. **Classic** stays the default and looks exactly as before. The mod
+draws only flat shapes, so it cannot blur the game behind the panel; the glass
+effect is made from translucent layers. Use **UI Opacity** to make it more or
+less see-through. The pop-up menus stay almost solid so they are easy to read.
+
+The look is inspired by **LiquidGlass** by STRV (a LeviLauncher mod that gives
+the launcher's own Mod Menu a glass look). STRV allowed LeviTunes to use his
+work, see [docs/PERMISSION-LiquidGlass.txt](docs/PERMISSION-LiquidGlass.txt).
 
 ## 3D lyrics
 

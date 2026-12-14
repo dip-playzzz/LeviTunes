@@ -99,6 +99,13 @@
       "maximum": 1,
       "default": 0
     },
+    "ui_style": {
+      "description": "Panel look: 0 = Classic, 1 = Glass (translucent liquid-glass style).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0
+    },
     "ui_lyrics_x": {
       "description": "Auto-saved lyrics overlay X position in screen pixels.",
       "type": "integer",
