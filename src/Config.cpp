@@ -236,7 +236,7 @@ void ConfigManager::load() {
     mConfig.showLyricsOverlay = parseBoolean(
         json, "show_lyrics_overlay", false);
     mConfig.lyricsStyle = parseInteger(json, "lyrics_style", 0);
-    if (mConfig.lyricsStyle < 0 || mConfig.lyricsStyle > 1) mConfig.lyricsStyle = 0;
+    if (mConfig.lyricsStyle < 0 || mConfig.lyricsStyle > 2) mConfig.lyricsStyle = 0;
     mConfig.uiStyle = parseInteger(json, "ui_style", 0);
     if (mConfig.uiStyle < 0 || mConfig.uiStyle > 1) mConfig.uiStyle = 0;
     mConfig.uiLyricsX = parseInteger(json, "ui_lyrics_x", mConfig.uiLyricsX);
@@ -375,7 +375,7 @@ void ConfigManager::setMaxTracks(int value) {
 }
 
 void ConfigManager::setLyricsStyle(int value) {
-    if (value < 0 || value > 1) value = 0;
+    if (value < 0 || value > 2) value = 0;
     mConfig.lyricsStyle = value;
     writeConfig();
 }

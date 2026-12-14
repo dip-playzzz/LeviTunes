@@ -35,7 +35,7 @@ struct LeviTunesConfig {
 
     // Synced lyrics drawn on the game screen (above the hotbar).
     bool showLyricsOverlay;
-    int lyricsStyle;      // 0 = normal, 1 = 3D (extruded, rolling)
+    int lyricsStyle;      // 0 = normal, 1 = 3D drum, 2 = World (in-game 3D)
     int uiStyle;          // 0 = Classic, 1 = Glass
     int uiLyricsX;
     int uiLyricsY;

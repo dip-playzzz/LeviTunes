@@ -23,6 +23,7 @@ public:
     bool isOpen() const { return mOpen != 0; }
     // Called after the "Show floating button" setting changed.
     void onFloatingButtonSettingChanged();
+    void onLyricsStyleChanged();
     // Opens the "What's new" card the next time the panel is shown.
     void showChangelog();
 
@@ -47,7 +48,7 @@ private:
     void startAnimationThread();
     void stopAnimationThread();
     void initializeSettingsEntries();
-    void setOpenInternal(bool open);
+    void setOpenInternal(bool open, bool showPanel = true);
     // Floating headphone button (shows/hides the panel).
     bool handleButtonTouch(int action, int pointerId, float x, float y);
     void calculateButtonLayout(float& x, float& y, float& diameter);
@@ -105,6 +106,7 @@ private:
     void drawLyrics3d(float x, float y, float w, float h, float s,
                       int current, const char* hint);
     bool lyricsAnimating() const;
+    bool lyricsDrum() const;   // 3D drum look (chosen, or World fallback)
     void markVersionSeen();
     // Covers (thumbnails) and offline downloads.
     bool coverFor(const OnlineItem& item, char* imageId, usize capacity);
@@ -374,6 +376,8 @@ private:
     char mOnlineThreadIdentity[40]{};
     // Lyrics state.
     bool mShowLyrics{};
+    long long mInitMs{};       // when initialize() finished (launch detection)
+    bool mLaunchToggleSeen{};  // first "module enabled" event already handled
     bool mGlass{};             // UI Style = Glass (set each frame in renderUnlocked)
     bool mShowChangelog{};     // the lyrics area shows "What's new" instead
     bool mChangelogPending{};

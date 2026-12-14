@@ -15,6 +15,15 @@ General Public License v3.0 (see LICENSE).
   The permission does not change the license of the original
   OfflineMusicPlayer project.
 
+- **LeviMusic (Aurelis / Lyra)** by keilasenpai, GPL-3.0: the World lyrics
+  module (`src/WorldLyrics.cpp`) is adapted from it. That includes the audited
+  1.26.70.3 game bindings and byte patterns, the way the game's tessellator and
+  material are driven, and the 5x7 glyph shapes. It is in turn adapted from
+  **World Analysis** (Copyright 2026 Ekowat), derived from **BedrockTools** by
+  **RadiantByte**. The code was rewritten as freestanding C++, trimmed to one
+  lyric line and given its own placement and extruded layers. keilasenpai was
+  not asked in advance; the GPL-3.0 licence of that project allows this use,
+  and the original notices are kept.
 - **LiquidGlass** by STRV: the liquid-glass look (translucent tint, rim light,
   gloss) is inspired by his LeviLauncher mod. STRV allowed LeviTunes to use his
   work (verbal permission, relayed by dip-playzzz), see

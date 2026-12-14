@@ -1,6 +1,6 @@
 # LeviTunes
 
-> **Status: early development (1.6.1).** LeviTunes is the LeviMusic local
+> **Status: early development (1.7.0).** LeviTunes is the LeviMusic local
 > player plus a floating headphone button and an experimental **Online** source
 > (YouTube Music search and streaming, see below). Plans are in
 > [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
@@ -68,7 +68,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.6.1.levipack
+./package.sh          # -> LeviTunes_V1.7.0.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads
@@ -182,6 +182,25 @@ The OfflineMusicPlayer author (TheRealBatu) has given written permission to
 release this tree under the GPLv3, see
 [docs/PERMISSION-OfflineMusicPlayer.txt](docs/PERMISSION-OfflineMusicPlayer.txt).
 Consider asking him to also confirm it publicly (for example on his repo).
+
+## World lyrics (Minecraft 1.26.70.3 only)
+
+Set **Lyrics Style** to **World** in the Mod Menu to see the current lyric line
+as 3D blocks floating in front of you in the game world. A new line appears in
+front of you and stays where it appeared. It needs the song to have synced
+lyrics and "Show Lyrics On Screen" turned on.
+
+- Works **only** on Minecraft **1.26.70.3** (ARM64). The mod checks the game's
+  exact build and code before touching anything; on any other build it does
+  nothing and the 3D drum is shown instead.
+- **Normal** and **3D** never touch the game, so older versions are fine.
+- Crash guard: if the game stops while World lyrics starts, it is switched
+  off on the next launch.
+- Built-in pixel font: letters, digits and common symbols only.
+
+This module is adapted from LeviMusic (Aurelis / Lyra) by keilasenpai, which is
+adapted from World Analysis by Ekowat and BedrockTools by RadiantByte (all
+GPL-3.0). See [NOTICE.md](NOTICE.md).
 
 ## Glass UI
 

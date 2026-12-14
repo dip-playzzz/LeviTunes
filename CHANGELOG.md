@@ -3,6 +3,27 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.7.0
+- New: **World lyrics**. Mod Menu > Lyrics Style > **World** draws the current
+  lyric line as 3D blocks (with depth) in the game world, in front of you.
+  It works only on **Minecraft 1.26.70.3** (ARM64). On any other build it stays
+  off, shows "World lyrics is not available for this Minecraft version" and the
+  3D drum is used instead. Normal and 3D never touch the game's code, so the
+  mod works on older versions exactly as before.
+- Crash guard: if the game stops while World lyrics is starting, World is
+  turned off at the next start (it tells you).
+- World mode uses a built-in pixel font (letters, digits, common symbols).
+  Other characters (accents, non-Latin scripts) are skipped in World mode.
+- Credits: the game bindings and drawing method come from LeviMusic (Aurelis /
+  Lyra) by keilasenpai (GPL-3.0), based on World Analysis by Ekowat and
+  BedrockTools by RadiantByte. See NOTICE.md.
+
+## 1.6.2
+- The player panel now starts closed when Minecraft launches. The floating
+  button opens it. Turning the module on later from the Mod Menu still shows
+  the panel. (If the floating button is off, the panel is shown as before so
+  it can always be opened.)
+
 ## 1.6.1
 - Glass style: brighter small text (artist, times, labels, subtitles), a darker
   card and a darker plate behind the player strip, so everything reads clearly

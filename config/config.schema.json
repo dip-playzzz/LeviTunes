@@ -93,10 +93,10 @@
       "default": false
     },
     "lyrics_style": {
-      "description": "On-screen lyrics look: 0 = normal, 1 = 3D (extruded text on a rolling drum).",
+      "description": "On-screen lyrics look: 0 = normal, 1 = 3D (extruded text on a rolling drum), 2 = World (3D blocks in the game world, Minecraft 1.26.70.3 only).",
       "type": "integer",
       "minimum": 0,
-      "maximum": 1,
+      "maximum": 2,
       "default": 0
     },
     "ui_style": {

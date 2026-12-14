@@ -1,4 +1,5 @@
 #include "NativeMusicUi.hpp"
+#include "WorldLyrics.hpp"
 #include "FilePicker.hpp"
 #include "Config.hpp"
 #include "JniBridge.hpp"
@@ -224,6 +225,15 @@ bool NativeMusicUi::initialize(leviabi::Api* api, ConfigManager* config,
     mVolumeBeforeMute = mConfig->config().volumePercent > 0
         ? mConfig->config().volumePercent : 80;
     restorePanelUiState();
+    worldlyrics::configure(mApi, mConfig->modRoot());
+    if (worldlyrics::consumeCrashMarker() && mConfig->config().lyricsStyle == 2) {
+        // The game stopped while World lyrics was starting: turn it off.
+        mConfig->setLyricsStyle(0);
+        toast("World lyrics was turned off after a crash");
+    }
+    if (mConfig->config().lyricsStyle == 2) worldlyrics::request(true);
+    mInitMs = monotonicMs();
+    mLaunchToggleSeen = false;
     mStore.load(mConfig->modRoot());
     snprintf(mDownloadsDir, sizeof(mDownloadsDir), "%s/downloads", mConfig->modRoot());
     snprintf(mThumbsDir, sizeof(mThumbsDir), "%s/thumbs", mConfig->modRoot());
@@ -303,7 +313,7 @@ void NativeMusicUi::initializeSettingsEntries() {
                    mConfig->config().showLyricsOverlay ? "true" : "false");
     setConfigEntry(mSettings[mSettingCount++], "lyrics_style",
                    "Lyrics Style", leviabi::ConfigType::Radio, lyricsStyle,
-                   "Normal,3D");
+                   "Normal,3D,World");
     char uiStyle[4]{};
     snprintf(uiStyle, sizeof(uiStyle), "%d", mConfig->config().uiStyle);
     setConfigEntry(mSettings[mSettingCount++], "ui_style",
@@ -321,6 +331,7 @@ void NativeMusicUi::initializeSettingsEntries() {
 }
 
 void NativeMusicUi::shutdown() {
+    worldlyrics::shutdown();
     __atomic_store_n(&mScanAbort, 1, __ATOMIC_RELEASE);
     if (mScanThreadStarted) {
         pthread_join(mScanThread, nullptr);
@@ -509,6 +520,9 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
             if (guard.locked()) {
                 self->tickPlaybackUnlocked();
                 self->pollOnlineUnlocked();
+                if (self->mConfig->config().lyricsStyle == 2 &&
+                    worldlyrics::takeUnavailable())
+                    self->toast("World lyrics is not available for this Minecraft version");
                 if (__atomic_load_n(&self->mOpen, __ATOMIC_ACQUIRE) != 0 &&
                     __atomic_load_n(&self->mPanelShown,
                                     __ATOMIC_ACQUIRE) == 0 &&
@@ -591,7 +605,16 @@ void NativeMusicUi::stopAnimationThread() {
 void NativeMusicUi::handleModuleToggle(bool enabled) {
     levi_log(LOG_INFO_VALUE, LogTag, "module toggle -> %d: begin",
              enabled ? 1 : 0);
-    setOpenInternal(enabled);
+    // The launcher re-enables the module it remembered when the game starts.
+    // That first enable (shortly after start) keeps the panel closed so it does
+    // not cover the screen; the floating button opens it. A later enable from
+    // the Mod Menu shows the panel as usual. Without the floating button there
+    // would be no way to open it, so the panel is shown in that case.
+    const bool atLaunch = enabled && !mLaunchToggleSeen &&
+                          monotonicMs() - mInitMs < 60000;
+    if (enabled) mLaunchToggleSeen = true;
+    setOpenInternal(enabled,
+                    !(atLaunch && mConfig && mConfig->config().showFloatingButton));
     levi_log(LOG_INFO_VALUE, LogTag, "module toggle -> %d: done",
              enabled ? 1 : 0);
 }
@@ -663,18 +686,19 @@ void NativeMusicUi::savePanelUiState() {
                               mSourceOffset);
 }
 
-void NativeMusicUi::setOpenInternal(bool open) {
+void NativeMusicUi::setOpenInternal(bool open, bool showPanel) {
     ScopedUiBusy guard(&mUiBusy, true);
     const bool wasOpen = mOpen != 0;
     mOpen = open ? 1 : 0;
     // Enabling the module in the Mod Menu shows the panel (as before); the
     // floating button can then hide/show it without touching the Mod Menu.
-    mPanelShown = open ? 1 : 0;
+    mPanelShown = (open && showPanel) ? 1 : 0;
     mBtnPointerId = -1;
     mBtnPressed = false;
     mBtnMoved = false;
     mLastBtnSig = -1;
     if (!open) {
+        if (worldlyrics::state() != worldlyrics::Idle) worldlyrics::publish("", false);
         if (wasOpen || mPanelPositionValid) savePanelUiState();
         mVisible = 0;
         setSearchActive(false);
@@ -2572,13 +2596,13 @@ void NativeMusicUi::renderUnlocked() {
 
     if (mShowLyrics && mShowChangelog) {
         static const char* const lines[] = {
-            "New: Glass look (Mod Menu > UI Style): translucent liquid-glass panel",
+            "New: World lyrics (Lyrics Style > World): 3D blocks in the game world",
+            "The panel starts closed when the game launches (use the button)",
+            "Glass look (Mod Menu > UI Style): translucent liquid-glass panel",
             "3D lyrics (Mod Menu > Lyrics Style): extruded text on a rolling drum",
             "Songs that load slowly play again (limit 90 s); faster start",
             "Album covers and thumbnails in lists and the player",
             "Download songs for offline use: SAVE or the ... menu",
-            "Lyrics are saved with the download and work offline",
-            "Stopping a song while it loads no longer freezes the game",
         };
         char heading[40]{};
         snprintf(heading, sizeof(heading), "What's new in %s", ytclient::ModVersion);
@@ -3244,9 +3268,32 @@ static u32 mixColor(u32 from, u32 to, float t) {
     return out;
 }
 
+// The 3D drum is used when chosen, and also as the fallback when World lyrics
+// cannot work on this Minecraft build.
+bool NativeMusicUi::lyricsDrum() const {
+    if (!mConfig) return false;
+    const int style = mConfig->config().lyricsStyle;
+    if (style == 1) return true;
+    if (style != 2) return false;
+    const worldlyrics::State st = worldlyrics::state();
+    return st == worldlyrics::Unsupported || st == worldlyrics::Mismatch ||
+           st == worldlyrics::HookFailed;
+}
+
 bool NativeMusicUi::lyricsAnimating() const {
-    return mConfig && mConfig->config().lyricsStyle == 1 &&
-           mLyr3dPrev >= 0 && monotonicMs() - mLyr3dStartMs < 340;
+    return lyricsDrum() && mLyr3dPrev >= 0 && monotonicMs() - mLyr3dStartMs < 340;
+}
+
+// Lyrics Style changed in the Mod Menu: start or park the World module.
+void NativeMusicUi::onLyricsStyleChanged() {
+    const bool world = mConfig && mConfig->config().lyricsStyle == 2;
+    if (world) {
+        worldlyrics::request(true);
+    } else {
+        worldlyrics::publish("", false);
+        worldlyrics::request(false);
+    }
+    redraw();
 }
 
 // 3D lyrics: the lines sit on a drum that rolls toward the viewer. The line in
@@ -4272,7 +4319,7 @@ void NativeMusicUi::calculateLyricsLayout(float& x, float& y, float& w,
     const float screenH = static_cast<float>(mViewportHeight);
     s = clampFloat(mConfig->config().uiScalePercent / 100.0f, 0.5f, 1.4f);
     w = minFloat(screenW * 0.62f, 1000.0f * s);
-    h = (mConfig->config().lyricsStyle == 1 ? 112.0f : 52.0f) * s;
+    h = (lyricsDrum() ? 112.0f : 52.0f) * s;
     if (!mLyrPositionValid) {
         if (mConfig->config().uiLyricsPositionSaved) {
             mLyrX = static_cast<float>(mConfig->config().uiLyricsX);
@@ -4291,7 +4338,10 @@ void NativeMusicUi::calculateLyricsLayout(float& x, float& y, float& w,
 }
 
 void NativeMusicUi::drawLyricsOverlay() {
-    if (!lyricsWanted()) return;
+    if (!lyricsWanted()) {
+        if (worldlyrics::state() != worldlyrics::Idle) worldlyrics::publish("", false);
+        return;
+    }
     float x{}, y{}, w{}, h{}, s{};
     calculateLyricsLayout(x, y, w, h, s);
     const bool editMode = mPanelShown != 0;
@@ -4316,7 +4366,14 @@ void NativeMusicUi::drawLyricsOverlay() {
         addRect(x, y, w, h, dragging ? 0x5052E3A4u : 0x30FFFFFFu, 8.0f * s);
     }
 
-    if (mConfig->config().lyricsStyle == 1) {
+    if (mConfig->config().lyricsStyle == 2) {
+        // World lyrics: the module draws the line inside the game. The flat
+        // lyrics only show while it cannot (menus, loading, or no support).
+        worldlyrics::publish(first ? first : "", mSnapshot.playing);
+        if (worldlyrics::state() == worldlyrics::Ready && worldlyrics::inWorld())
+            return;
+    }
+    if (lyricsDrum()) {
         drawLyrics3d(x, y, w, h, s, mLyricsState == ytclient::Done ? current : -1, hint);
         return;
     }

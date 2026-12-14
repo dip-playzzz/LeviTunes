@@ -82,7 +82,7 @@ void LeviTunesMod::applySetting(const char* key, const char* value) {
         mUi.onFloatingButtonSettingChanged();
     } else if (strcmp(key, "lyrics_style") == 0) {
         mConfig.setLyricsStyle(parseSettingInt(value, mConfig.config().lyricsStyle));
-        mUi.redraw();
+        mUi.onLyricsStyleChanged();
     } else if (strcmp(key, "ui_style") == 0) {
         mConfig.setUiStyle(parseSettingInt(value, mConfig.config().uiStyle));
         mUi.redraw();
