@@ -3,6 +3,11 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.6.1
+- Glass style: brighter small text (artist, times, labels, subtitles), a darker
+  card and a darker plate behind the player strip, so everything reads clearly
+  over bright sky. Classic is unchanged.
+
 ## 1.6.0
 - New: **UI Style** in the Mod Menu, **Classic** (default, unchanged) or
   **Glass**: a translucent liquid-glass panel with a bright rim, gloss band,

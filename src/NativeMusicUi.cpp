@@ -2200,25 +2200,30 @@ void NativeMusicUi::renderUnlocked() {
 
     // --- palette (LeviVC-style soft dark surfaces, mint accent) -----------
     const bool dark = useDarkTheme();
-    const u32 textC     = dark ? 0xFFF2F4F8u : 0xFF1B1E25u;
-    const u32 softC     = dark ? 0xFFD5D9E2u : 0xFF2B303Au;
-    const u32 mutedC    = dark ? 0xFF8B92A3u : 0xFF5B6272u;
-    const u32 dimC      = dark ? 0xFF5B6272u : 0xFF8B92A3u;
+    mGlass = mConfig->config().uiStyle == 1;
+    // Glass keeps the small grey text brighter so it reads on a see-through card.
+    const u32 textC     = mGlass ? (dark ? 0xFFFFFFFFu : 0xFF12151Bu)
+                                 : (dark ? 0xFFF2F4F8u : 0xFF1B1E25u);
+    const u32 softC     = mGlass ? (dark ? 0xFFEBEEF4u : 0xFF1B1F27u)
+                                 : (dark ? 0xFFD5D9E2u : 0xFF2B303Au);
+    const u32 mutedC    = mGlass ? (dark ? 0xFFC3C9D6u : 0xFF353B48u)
+                                 : (dark ? 0xFF8B92A3u : 0xFF5B6272u);
+    const u32 dimC      = mGlass ? (dark ? 0xFF9AA2B3u : 0xFF535A69u)
+                                 : (dark ? 0xFF5B6272u : 0xFF8B92A3u);
     const u32 accent    = dark ? 0xFF52E3A4u : 0xFF12A56Eu;
     const u32 accentDn  = dark ? 0xFF3FC48Cu : 0xFF0E8A5Cu;
     const u32 onAccent  = dark ? 0xFF08261Au : 0xFFFFFFFFu;
     const u32 amber     = dark ? 0xFFF2B84Au : 0xFFC98A12u;
     const u32 edgeDark  = dark ? 0x99050709u : 0x33000000u;
     const u32 edgeLight = dark ? 0x12FFFFFFu : 0xAAFFFFFFu;
-    mGlass = mConfig->config().uiStyle == 1;
     // Glass style: translucent veils instead of solid surfaces.
-    const u32 cardC     = mGlass ? (dark ? 0xB8101319u : 0xB0EEF2F8u)
+    const u32 cardC     = mGlass ? (dark ? 0xD00C0F15u : 0xC8EEF2F8u)
                                  : (dark ? 0xFA1B1E25u : 0xFAE9ECF2u);
-    const u32 raisedC   = mGlass ? (dark ? 0x30FFFFFFu : 0x70FFFFFFu)
+    const u32 raisedC   = mGlass ? (dark ? 0x26FFFFFFu : 0x80FFFFFFu)
                                  : (dark ? 0xFF21252Du : 0xFFF3F5F9u);
     const u32 insetC    = mGlass ? (dark ? 0x40000000u : 0x28000000u)
                                  : (dark ? 0xFF15181Eu : 0xFFDCE0E8u);
-    const u32 selC      = mGlass ? (dark ? 0x22FFFFFFu : 0x80FFFFFFu)
+    const u32 selC      = mGlass ? (dark ? 0x1CFFFFFFu : 0x90FFFFFFu)
                                  : (dark ? 0xFF272C36u : 0xFFFFFFFFu);
     const u32 hoverC    = mGlass ? (dark ? 0x3AFFFFFFu : 0x40FFFFFFu)
                                  : (dark ? 0xFF20242Cu : 0xFFE0E4EBu);
@@ -2665,6 +2670,9 @@ void NativeMusicUi::renderUnlocked() {
     // --- player strip -----------------------------------------------------
     const float stripX = panelX + PlayerX * s;
     const float stripY = panelY + PlayerY * s;
+    if (mGlass)  // darker plate behind the strip so its small text reads well
+        addRect(stripX, stripY, PlayerW * s, PlayerH * s,
+                dark ? 0x58000000u : 0x18000000u, 18 * s);
     addRaised(stripX, stripY, PlayerW * s, PlayerH * s, 18 * s, s,
               raisedC, edgeDark, edgeLight);
 
