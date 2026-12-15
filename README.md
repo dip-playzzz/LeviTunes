@@ -1,6 +1,6 @@
 # LeviTunes
 
-> **Status: early development (1.7.2).** LeviTunes is the LeviMusic local
+> **Status: early development (1.7.3).** LeviTunes is the LeviMusic local
 > player plus a floating headphone button and an experimental **Online** source
 > (YouTube Music search and streaming, see below). Plans are in
 > [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
@@ -9,6 +9,25 @@
 In-game local music player for LeviLaunchroid (Minecraft Bedrock, Android, ARM64).
 Built on the OfflineMusicPlayer V1.6.0 engine and UI, rebranded and verified
 against the current `libpreloader.so`.
+
+## Requirements
+- Android, ARM64 (arm64-v8a), with **LeviLauncher / LeviLaunchroid** (mods are
+  loaded by its preloader). Not a Windows mod.
+- Local music, the floating button, Glass UI, normal and 3D lyrics work on
+  Minecraft Bedrock 1.2x and newer builds the launcher supports.
+- **World lyrics** (3D blocks in the game world) works **only** on Minecraft
+  **1.26.70.3**. On other builds it stays off and the 3D drum is used.
+- The Online source needs an internet connection. Singleplayer and
+  multiplayer both work; the mod only plays audio and draws its own UI.
+
+## Installation
+1. Download `LeviTunes.mcmod` (or `LeviTunes_V1.7.3.levipack`) from the
+   [latest release](https://github.com/dip-playzzz/LeviTunes/releases).
+2. Open it with LeviLauncher (or import it in the launcher's mod list) and
+   enable **LeviTunes**.
+3. Start Minecraft. The panel starts closed: tap the floating headphone
+   button to open it, or use the **LeviTunes** module in the Mod Menu.
+4. Add songs: Mod Menu > **Import Songs**, or use the Online source.
 
 ## Features
 - Compact single-card player (560x410 base units) in the LeviVC style: soft dark
@@ -68,7 +87,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.7.2.levipack
+./package.sh          # -> LeviTunes_V1.7.3.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads
@@ -168,6 +187,16 @@ background (text has a soft shadow for readability). To move it, open the
 player panel: the overlay shows a faint frame and can be dragged anywhere
 outside the panel; the position is remembered. While the panel is closed the
 overlay never captures touches, so it can't block the game.
+
+## Settings
+Everything is in the **LeviTunes** module of the Mod Menu: volume, UI opacity
+and scale, **UI Style** (Classic / Glass), **Lyrics Style** (Normal / 3D /
+World), Show Lyrics On Screen, loop, shuffle, floating button, Pause / Stop,
+Import Songs and What's New.
+
+## Contact
+Open an issue on the
+[GitHub repository](https://github.com/dip-playzzz/LeviTunes/issues).
 
 ## Credits
 See [NOTICE.md](NOTICE.md). The engine and UI derive from OfflineMusicPlayer by

@@ -1,0 +1,17 @@
+format = 4
+id = "github.com/dip-playzzz/LeviTunes"
+version = "1.7.3"
+
+[info]
+name = "LeviTunes"
+description = "In-game music player with YouTube Music search, synced lyrics (including 3D lyrics in the game world) and an optional glass UI."
+tags = ["utility", "audio"]
+logo = "https://raw.githubusercontent.com/dip-playzzz/LeviTunes/v1.7.3/assets/icon.png"
+
+[[variants.""]]
+side = "client"
+platform = "android-arm64"
+
+[[variants."".assets]]
+type = "mcmod"
+urls = ["https://{{id}}/releases/download/v{{version}}/LeviTunes.mcmod"]

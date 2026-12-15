@@ -7,6 +7,8 @@ MOD_ID="LeviTunes"
 LIB=liblevi_tunes.so
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/manifest.json")"
 OUT="${1:-$ROOT/LeviTunes_V$VERSION.levipack}"
+# Optional second argument: also write a .mcmod (the same files, no wrapper folder).
+MCMOD="${2:-}"
 
 "$ROOT/build_arm64.sh"
 # Online helper dex files (optional; see tools/build_ytbridge.sh).
@@ -41,3 +43,18 @@ rm -f "$OUT"
   zip -q "$OUT" "$MOD_ID/manifest.json"
 )
 echo "$OUT"
+
+if [ -n "$MCMOD" ]; then
+  rm -f "$MCMOD"
+  (
+    cd "$DIST/$MOD_ID"
+    zip -q "$MCMOD" "$LIB"
+    zip -q "$MCMOD" config/config.json config/config.schema.json
+    for f in resources/ui/*.rgba; do zip -q "$MCMOD" "$f"; done
+    zip -q "$MCMOD" resources/ui/assets.json
+    for f in ytbridge/classes*.dex; do [ -f "$f" ] && zip -q "$MCMOD" "$f"; done
+    [ -f ytbridge/dexcount.txt ] && zip -q "$MCMOD" ytbridge/dexcount.txt
+    zip -q "$MCMOD" manifest.json
+  )
+  echo "$MCMOD"
+fi

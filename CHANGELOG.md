@@ -3,6 +3,11 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.7.3
+- Release packaging: the build now also makes `LeviTunes.mcmod` for the LeviMC
+  Resources catalog (`lip.toml`, `assets/icon.png`). README has Requirements,
+  Installation, Settings and Contact sections. No change to the mod itself.
+
 ## 1.7.2
 - Fix: World lyrics never started drawing. The "steady player" check restarted
   itself on every tick, so the player was never accepted. Found with the
