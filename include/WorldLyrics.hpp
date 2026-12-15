@@ -34,6 +34,8 @@ void publish(const char* line, bool playing);
 State state();
 bool inWorld();              // the game ticked a local player in the last second
 bool drawing();              // drew a frame in the last half second
+// Short text saying what World lyrics is doing right now (for troubleshooting).
+const char* status();
 bool takeUnavailable();      // true once when the module cannot work here
 
 void shutdown();             // removes the hooks

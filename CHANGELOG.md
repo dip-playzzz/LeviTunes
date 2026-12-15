@@ -3,6 +3,11 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.7.1
+- World lyrics troubleshooting: when World is selected but the blocks are not
+  drawn, the flat lyrics now show a small status line ("World lyrics: ...")
+  and `levitunes.log` records each stage. No other changes.
+
 ## 1.7.0
 - New: **World lyrics**. Mod Menu > Lyrics Style > **World** draws the current
   lyric line as 3D blocks (with depth) in the game world, in front of you.

@@ -510,6 +510,20 @@ void resolveMaterial(long long now) {
     }
 }
 
+// ------------------------------------------------------------- diagnostics -
+const char* volatile gDiag = "starting";
+long long gDiagLogMs = 0;
+volatile int gTickCalls = 0;
+volatile int gRenderCalls = 0;
+void diag(const char* why) {
+    if (gDiag == why) return;
+    gDiag = why;
+    const long long t = nowMs();
+    if (t - gDiagLogMs < 700) return;
+    gDiagLogMs = t;
+    levi_log(LOG_INFO_VALUE, LogTag, "world status: %s (ticks seen %d)", why, gTickCalls);
+}
+
 // ----------------------------------------------------------- tick hook ----
 void invalidatePlayer() {
     __atomic_store_n(&gLastPlayer, static_cast<uptr>(0), __ATOMIC_RELEASE);
@@ -517,7 +531,8 @@ void invalidatePlayer() {
 
 void tickDetour(void* player) {
     if (gOrigTick) gOrigTick(player);
-    if (!plausible(reinterpret_cast<uptr>(player))) { invalidatePlayer(); return; }
+    ++gTickCalls;
+    if (!plausible(reinterpret_cast<uptr>(player))) { diag("tick: bad player pointer"); invalidatePlayer(); return; }
     Maps& maps = gTickMaps;
     const long long stamp = nowMs();
     uptr rotation = 0, stateVector = 0, world = 0, ecs = 0;
@@ -530,12 +545,14 @@ void tickDetour(void* player) {
         !maps.get(stateVector, position) || !maps.get(actor + OffLevel, world) ||
         !maps.get(actor + 0x10, ecs) || !plausible(world) || !maps.contains(world, 8) ||
         !plausible(ecs) || !maps.contains(ecs, 8) || absF(position.y) > 4096.0f) {
+        diag("tick: player data unreadable");
         invalidatePlayer();
         return;
     }
     if (!finiteF(pitch) || !finiteF(yaw) || absF(pitch) > 180.0f || !finiteF(position.x) ||
         !finiteF(position.y) || !finiteF(position.z) ||
         position.x * position.x + position.y * position.y + position.z * position.z > 1.0e14f) {
+        diag("tick: pose values look wrong");
         invalidatePlayer();
         return;
     }
@@ -552,7 +569,8 @@ void tickDetour(void* player) {
     }
     lastStableTick = stamp;
     if (stableTicks < 100) ++stableTicks;
-    if (stableTicks < 4 || stamp - stableSince < 750) { invalidatePlayer(); return; }
+    if (stableTicks < 4 || stamp - stableSince < 750) { diag("tick: settling"); invalidatePlayer(); return; }
+    diag("tick ok");
 
     // Keep the yaw within +-180 degrees.
     while (yaw > 180.0f) yaw -= 360.0f;
@@ -704,26 +722,32 @@ void drawLyrics(void* renderer, void* ctx, const Pose& view, long long now) {
     } else {
         sc.fade = sc.fade - rate < target ? target : sc.fade - rate;
     }
-    if (!hasText || sc.fade <= 0.01f) return;
+    if (!hasText || sc.fade <= 0.01f) { diag("waiting: no lyric text"); return; }
 
     if (gGlyphs.text[0] == '\0' || strcmp(gGlyphs.text, gRenderText) != 0) buildGlyphs(gRenderText);
-    if (gGlyphs.count == 0) return;
+    if (gGlyphs.count == 0) { diag("text has no drawable glyphs"); return; }
 
     uptr rp = 0, tess = 0, colorsPtr = 0;
     if (!maps.ensure(now) || !maps.get(reinterpret_cast<uptr>(renderer) + OffRendererPlayer, rp) ||
         !plausible(rp) || !maps.contains(rp + OffCamera, sizeof(Vec3)) ||
         !maps.get(reinterpret_cast<uptr>(ctx) + OffTessellator, tess) || !plausible(tess) ||
         !maps.contains(tess, 8) || !maps.get(reinterpret_cast<uptr>(ctx) + 0x30, colorsPtr) ||
-        !plausible(colorsPtr) || !maps.contains(colorsPtr, 16, false, true))
+        !plausible(colorsPtr) || !maps.contains(colorsPtr, 16, false, true)) {
+        diag("render: renderer data unreadable");
         return;
+    }
     Vec3 cam{0, 0, 0};
     maps.get(rp + OffCamera, cam);
-    if (!finiteF(cam.x) || !finiteF(cam.y) || !finiteF(cam.z)) return;
+    if (!finiteF(cam.x) || !finiteF(cam.y) || !finiteF(cam.z)) { diag("render: camera invalid"); return; }
     const Vec3 offFeet = cam - view.pos;
-    if (offFeet.x * offFeet.x + offFeet.y * offFeet.y + offFeet.z * offFeet.z > 1024.0f) return;
+    if (offFeet.x * offFeet.x + offFeet.y * offFeet.y + offFeet.z * offFeet.z > 1024.0f) {
+        diag("render: camera far from player");
+        return;
+    }
 
     resolveMaterial(now);
-    if (!gMaterial.ptr) return;
+    if (!gMaterial.ptr) { diag("render: material not found"); return; }
+    diag("drawing");
 
     // Place the line in the world: in front of the player, and it stays there.
     const Vec3 eye = view.pos + Vec3{0.0f, 1.62f, 0.0f};
@@ -812,13 +836,19 @@ void renderDetour(void* renderer, void* ctx, void* arg) {
         }
     }
     if (!__atomic_load_n(&gEnabled, __ATOMIC_RELAXED)) return;
-    if (!plausible(reinterpret_cast<uptr>(renderer)) || !plausible(reinterpret_cast<uptr>(ctx))) return;
+    if (!plausible(reinterpret_cast<uptr>(renderer)) || !plausible(reinterpret_cast<uptr>(ctx))) {
+        diag("render: bad pointers");
+        return;
+    }
+    gRenderCalls = gRenderCalls + 1;
 
     const long long tick = __atomic_load_n(&gLastTickMs, __ATOMIC_ACQUIRE);
-    if (!__atomic_load_n(&gLastWorld, __ATOMIC_ACQUIRE) || !tick || now < tick || now - tick > 1000)
+    if (!__atomic_load_n(&gLastWorld, __ATOMIC_ACQUIRE) || !tick || now < tick || now - tick > 1000) {
+        diag(gTickCalls == 0 ? "waiting: game tick not seen" : "waiting: no steady player");
         return;
+    }
     // Do not look up the material until there is something to show.
-    if (!gMaterial.ptr && !(gText[0] && gPlaying)) return;
+    if (!gMaterial.ptr && !(gText[0] && gPlaying)) { diag("waiting: no lyric playing"); return; }
 
     static Pose cached{};
     Pose view;
@@ -1018,6 +1048,17 @@ State state() { return static_cast<State>(__atomic_load_n(&gState, __ATOMIC_ACQU
 bool inWorld() {
     const long long t = __atomic_load_n(&gLastTickMs, __ATOMIC_ACQUIRE);
     return t > 0 && __atomic_load_n(&gLastWorld, __ATOMIC_ACQUIRE) != 0 && nowMs() - t < 1000;
+}
+
+const char* status() {
+    const State st = state();
+    if (st == Idle) return "off";
+    if (st == Preparing) return "starting (looking for the game)";
+    if (st == Unsupported) return "game version not supported";
+    if (st == Mismatch) return "game code differs";
+    if (st == HookFailed) return "hook failed";
+    if (gRenderCalls == 0) return "waiting: game render not seen";
+    return gDiag;
 }
 
 bool drawing() {

@@ -4370,8 +4370,13 @@ void NativeMusicUi::drawLyricsOverlay() {
         // World lyrics: the module draws the line inside the game. The flat
         // lyrics only show while it cannot (menus, loading, or no support).
         worldlyrics::publish(first ? first : "", mSnapshot.playing);
-        if (worldlyrics::state() == worldlyrics::Ready && worldlyrics::inWorld())
+        if (worldlyrics::state() == worldlyrics::Ready && worldlyrics::inWorld() &&
+            worldlyrics::drawing())
             return;
+        // Small status line so a screenshot shows why the blocks are missing.
+        char note[96];
+        snprintf(note, sizeof(note), "World lyrics: %s", worldlyrics::status());
+        addText(x + 4.0f * s, y + h - 14.0f * s, maxFloat(9.0f, 11.0f * s), note, 0xCCFFD27Fu);
     }
     if (lyricsDrum()) {
         drawLyrics3d(x, y, w, h, s, mLyricsState == ytclient::Done ? current : -1, hint);
