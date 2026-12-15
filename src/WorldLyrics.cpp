@@ -560,8 +560,7 @@ void tickDetour(void* player) {
     static uptr stableActor = 0, stableWorld = 0;
     static int stableTicks = 0;
     static long long stableSince = 0, lastStableTick = 0;
-    if (actor != stableActor || world != stableWorld || stamp - lastStableTick > 1000 ||
-        !__atomic_load_n(&gLastPlayer, __ATOMIC_ACQUIRE)) {
+    if (actor != stableActor || world != stableWorld || stamp - lastStableTick > 1000) {
         stableActor = actor;
         stableWorld = world;
         stableTicks = 0;

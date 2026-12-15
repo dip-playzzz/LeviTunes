@@ -3,6 +3,11 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.7.2
+- Fix: World lyrics never started drawing. The "steady player" check restarted
+  itself on every tick, so the player was never accepted. Found with the
+  1.7.1 status line ("waiting: no steady player").
+
 ## 1.7.1
 - World lyrics troubleshooting: when World is selected but the blocks are not
   drawn, the flat lyrics now show a small status line ("World lyrics: ...")
