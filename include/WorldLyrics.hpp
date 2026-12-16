@@ -31,6 +31,9 @@ void request(bool on);
 // The line to show; "" or playing == false fades it out. Thread-safe.
 void publish(const char* line, bool playing);
 
+// Colour of the blocks: mode 0 = mint (default), 1 = rainbow, 2 = custom 0xRRGGBB.
+void setColor(int mode, unsigned rgb);
+
 State state();
 bool inWorld();              // the game ticked a local player in the last second
 bool drawing();              // drew a frame in the last half second

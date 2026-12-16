@@ -3,6 +3,15 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.8.1
+- World lyrics now also works on **Minecraft 1.26.71.1** (ARM64), next to
+  1.26.70.3. The mod picks the right game profile by the game's build ID.
+  Tables credit: LeviMusic / Aurelis Lyra 1.9.5 by keilasenpai (GPL-3.0).
+- New: **World Lyrics Color** in the Mod Menu: Mint (default), Rainbow or
+  Custom, with a colour picker (**World Custom Color**) for Custom.
+- Shuffle and Loop are no longer in the Mod Menu. They stay on the player
+  panel and keep their saved values.
+
 ## 1.7.3
 - Release packaging: the build now also makes `LeviTunes.mcmod` for the LeviMC
   Resources catalog (`lip.toml`, `assets/icon.png`). README has Requirements,

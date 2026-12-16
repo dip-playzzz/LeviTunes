@@ -50,6 +50,8 @@ void ConfigManager::defaults() {
     mConfig.showLyricsOverlay = false;
     mConfig.lyricsStyle = 0;
     mConfig.uiStyle = 0;
+    mConfig.worldColorMode = 0;
+    mConfig.worldColorRgb = 0x52E3A4u;
     mConfig.uiLyricsX = 0;
     mConfig.uiLyricsY = 0;
     mConfig.uiLyricsPositionSaved = false;
@@ -105,6 +107,27 @@ void ConfigManager::initializePaths() {
     mkdir(mConfigDir, 0755);
     copyString(mConfigPath, sizeof(mConfigPath), mConfigDir);
     appendString(mConfigPath, sizeof(mConfigPath), "/config.json");
+}
+
+// "#RRGGBB" or "#AARRGGBB" (also without the #): keeps the RGB part.
+static bool parseHexColor(const char* text, unsigned* out) {
+    if (!text) return false;
+    if (*text == '#') ++text;
+    unsigned value = 0;
+    int digits = 0;
+    for (; *text; ++text, ++digits) {
+        const char c = *text;
+        unsigned d;
+        if (c >= '0' && c <= '9') d = static_cast<unsigned>(c - '0');
+        else if (c >= 'a' && c <= 'f') d = static_cast<unsigned>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = static_cast<unsigned>(c - 'A' + 10);
+        else return false;
+        if (digits >= 8) return false;
+        value = (value << 4) | d;
+    }
+    if (digits != 6 && digits != 8) return false;
+    *out = value & 0xFFFFFFu;
+    return true;
 }
 
 void ConfigManager::parseString(const char* json, const char* key,
@@ -239,6 +262,14 @@ void ConfigManager::load() {
     if (mConfig.lyricsStyle < 0 || mConfig.lyricsStyle > 2) mConfig.lyricsStyle = 0;
     mConfig.uiStyle = parseInteger(json, "ui_style", 0);
     if (mConfig.uiStyle < 0 || mConfig.uiStyle > 1) mConfig.uiStyle = 0;
+    mConfig.worldColorMode = parseInteger(json, "world_color_mode", 0);
+    if (mConfig.worldColorMode < 0 || mConfig.worldColorMode > 2) mConfig.worldColorMode = 0;
+    {
+        char hex[16]{};
+        parseString(json, "world_color", hex, sizeof(hex));
+        unsigned rgb = 0;
+        if (parseHexColor(hex, &rgb)) mConfig.worldColorRgb = rgb;
+    }
     mConfig.uiLyricsX = parseInteger(json, "ui_lyrics_x", mConfig.uiLyricsX);
     mConfig.uiLyricsY = parseInteger(json, "ui_lyrics_y", mConfig.uiLyricsY);
     if (mConfig.uiLyricsX < 0) mConfig.uiLyricsX = 0;
@@ -290,6 +321,8 @@ void ConfigManager::writeConfig() {
                    "  \"show_lyrics_overlay\": %s,\n"
                    "  \"lyrics_style\": %d,\n"
                    "  \"ui_style\": %d,\n"
+                   "  \"world_color_mode\": %d,\n"
+                   "  \"world_color\": \"#%06X\",\n"
                    "  \"ui_lyrics_x\": %d,\n"
                    "  \"ui_lyrics_y\": %d,\n"
                    "  \"ui_lyrics_position_saved\": %s\n}\n",
@@ -308,6 +341,7 @@ void ConfigManager::writeConfig() {
                    mConfig.uiButtonPositionSaved ? "true" : "false",
                    mConfig.showLyricsOverlay ? "true" : "false",
                    mConfig.lyricsStyle, mConfig.uiStyle,
+                   mConfig.worldColorMode, mConfig.worldColorRgb & 0xFFFFFFu,
                    mConfig.uiLyricsX, mConfig.uiLyricsY,
                    mConfig.uiLyricsPositionSaved ? "true" : "false");
     write(fd, json, static_cast<usize>(at));
@@ -383,6 +417,20 @@ void ConfigManager::setLyricsStyle(int value) {
 void ConfigManager::setUiStyle(int value) {
     if (value < 0 || value > 1) value = 0;
     mConfig.uiStyle = value;
+    writeConfig();
+}
+
+void ConfigManager::setWorldColorMode(int value) {
+    if (value < 0 || value > 2) value = 0;
+    mConfig.worldColorMode = value;
+    writeConfig();
+}
+
+void ConfigManager::setWorldColor(const char* text) {
+    unsigned rgb = 0;
+    if (!parseHexColor(text, &rgb)) return;
+    if (rgb == mConfig.worldColorRgb) return;
+    mConfig.worldColorRgb = rgb;
     writeConfig();
 }
 

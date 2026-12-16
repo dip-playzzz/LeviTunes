@@ -93,11 +93,23 @@
       "default": false
     },
     "lyrics_style": {
-      "description": "On-screen lyrics look: 0 = normal, 1 = 3D (extruded text on a rolling drum), 2 = World (3D blocks in the game world, Minecraft 1.26.70.3 only).",
+      "description": "On-screen lyrics look: 0 = normal, 1 = 3D (extruded text on a rolling drum), 2 = World (3D blocks in the game world, Minecraft 1.26.70.3 and 1.26.71.1 only).",
       "type": "integer",
       "minimum": 0,
       "maximum": 2,
       "default": 0
+    },
+    "world_color_mode": {
+      "description": "World lyrics colour: 0 = mint (default), 1 = rainbow, 2 = custom (see world_color).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "default": 0
+    },
+    "world_color": {
+      "description": "Custom World lyrics colour as #RRGGBB (used when world_color_mode is 2).",
+      "type": "string",
+      "default": "#52E3A4"
     },
     "ui_style": {
       "description": "Panel look: 0 = Classic, 1 = Glass (translucent liquid-glass style).",

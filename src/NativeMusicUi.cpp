@@ -271,7 +271,6 @@ void NativeMusicUi::initializeSettingsEntries() {
     char uiScale[8]{};
     char limit[8]{};
     char uiMode[4]{};
-    char loop[4]{};
     char lyricsStyle[4]{};
     snprintf(lyricsStyle, sizeof(lyricsStyle), "%d", mConfig->config().lyricsStyle);
     snprintf(volume, sizeof(volume), "%d", mConfig->config().volumePercent);
@@ -281,7 +280,6 @@ void NativeMusicUi::initializeSettingsEntries() {
              mConfig->config().uiScalePercent);
     snprintf(limit, sizeof(limit), "%d", mConfig->config().maxTracks);
     snprintf(uiMode, sizeof(uiMode), "%d", mConfig->config().uiMode);
-    snprintf(loop, sizeof(loop), "%d", mConfig->config().loopMode);
     mSettingCount = 0;
     setConfigEntry(mSettings[mSettingCount++], "volume_percent", "Volume",
                    leviabi::ConfigType::SliderInt, volume, "0", "100");
@@ -300,11 +298,6 @@ void NativeMusicUi::initializeSettingsEntries() {
     setConfigEntry(mSettings[mSettingCount++], "max_tracks",
                    "Library Limit", leviabi::ConfigType::SliderInt,
                    limit, "1", "1024");
-    setConfigEntry(mSettings[mSettingCount++], "loop_mode", "Loop Mode",
-                   leviabi::ConfigType::Radio, loop, "Off,All,One");
-    setConfigEntry(mSettings[mSettingCount++], "shuffle_enabled", "Shuffle",
-                   leviabi::ConfigType::Toggle,
-                   mConfig->config().shuffleEnabled ? "true" : "false");
     setConfigEntry(mSettings[mSettingCount++], "show_floating_button",
                    "Show Floating Button", leviabi::ConfigType::Toggle,
                    mConfig->config().showFloatingButton ? "true" : "false");
@@ -314,6 +307,16 @@ void NativeMusicUi::initializeSettingsEntries() {
     setConfigEntry(mSettings[mSettingCount++], "lyrics_style",
                    "Lyrics Style", leviabi::ConfigType::Radio, lyricsStyle,
                    "Normal,3D,World");
+    char worldMode[4]{};
+    char worldColor[16]{};
+    snprintf(worldMode, sizeof(worldMode), "%d", mConfig->config().worldColorMode);
+    snprintf(worldColor, sizeof(worldColor), "#%06X",
+             mConfig->config().worldColorRgb & 0xFFFFFFu);
+    setConfigEntry(mSettings[mSettingCount++], "world_color_mode",
+                   "World Lyrics Color", leviabi::ConfigType::Radio, worldMode,
+                   "Mint,Rainbow,Custom");
+    setConfigEntry(mSettings[mSettingCount++], "world_color",
+                   "World Custom Color", leviabi::ConfigType::Color, worldColor);
     char uiStyle[4]{};
     snprintf(uiStyle, sizeof(uiStyle), "%d", mConfig->config().uiStyle);
     setConfigEntry(mSettings[mSettingCount++], "ui_style",
@@ -2596,18 +2599,17 @@ void NativeMusicUi::renderUnlocked() {
 
     if (mShowLyrics && mShowChangelog) {
         static const char* const lines[] = {
-            "New: World lyrics (Lyrics Style > World): 3D blocks in the game world",
-            "The panel starts closed when the game launches (use the button)",
+            "New: World lyrics also work on Minecraft 1.26.71.1",
+            "New: World Lyrics Color (Mint, Rainbow or Custom) in the Mod Menu",
+            "Shuffle and Loop moved out of the Mod Menu (still on the player)",
+            "World lyrics (Lyrics Style > World): 3D blocks in the game world",
             "Glass look (Mod Menu > UI Style): translucent liquid-glass panel",
             "3D lyrics (Mod Menu > Lyrics Style): extruded text on a rolling drum",
-            "Songs that load slowly play again (limit 90 s); faster start",
-            "Album covers and thumbnails in lists and the player",
-            "Download songs for offline use: SAVE or the ... menu",
         };
         char heading[40]{};
         snprintf(heading, sizeof(heading), "What's new in %s", ytclient::ModVersion);
         addText(listX + 14 * s, listY + 6 * s, bodyFont + 2 * s, heading, accent);
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < 6; ++i)
             addTextFlow(listX + 14 * s, listY + (32 + i * 20) * s, smallFont,
                         lines[i], listW - 40 * s, i == 0 ? textC : softC);
         addText(listX + 14 * s, listY + (listH / s - 18) * s, smallFont - 1 * s,
@@ -4369,6 +4371,8 @@ void NativeMusicUi::drawLyricsOverlay() {
     if (mConfig->config().lyricsStyle == 2) {
         // World lyrics: the module draws the line inside the game. The flat
         // lyrics only show while it cannot (menus, loading, or no support).
+        worldlyrics::setColor(mConfig->config().worldColorMode,
+                              mConfig->config().worldColorRgb);
         worldlyrics::publish(first ? first : "", mSnapshot.playing);
         if (worldlyrics::state() == worldlyrics::Ready && worldlyrics::inWorld() &&
             worldlyrics::drawing())

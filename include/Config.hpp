@@ -37,6 +37,8 @@ struct LeviTunesConfig {
     bool showLyricsOverlay;
     int lyricsStyle;      // 0 = normal, 1 = 3D drum, 2 = World (in-game 3D)
     int uiStyle;          // 0 = Classic, 1 = Glass
+    int worldColorMode;   // World lyrics colour: 0 = mint, 1 = rainbow, 2 = custom
+    unsigned worldColorRgb; // custom colour 0xRRGGBB
     int uiLyricsX;
     int uiLyricsY;
     bool uiLyricsPositionSaved;
@@ -58,6 +60,8 @@ public:
     void setLoopMode(int loopMode);
     void setLyricsStyle(int style);
     void setUiStyle(int style);
+    void setWorldColorMode(int mode);
+    void setWorldColor(const char* text);   // "#RRGGBB" or "#AARRGGBB"
     void setShuffleEnabled(bool enabled);
     void setShowFloatingButton(bool enabled);
     void saveButtonPosition(int buttonX, int buttonY, bool positionSaved);

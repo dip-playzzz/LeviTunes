@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // World lyrics for LeviTunes: the current lyric line is drawn as extruded 3D
-// blocks inside the Minecraft world. Minecraft 1.26.70.3 (ARM64) only.
+// blocks inside the Minecraft world. Minecraft 1.26.70.3 and 1.26.71.1 (ARM64).
 //
-// Credits (GPL-3.0). The game bindings, the audited 1.26.70.3 byte patterns
+// Credits (GPL-3.0). The game bindings, the audited 1.26.70.3 and 1.26.71.1 byte patterns
 // and offsets, the way the game's tessellator and material are driven, and
 // the 5x7 glyph shapes are taken from "LeviMusic" (Aurelis / Lyra) by
 // keilasenpai, which is adapted from "World Analysis" (Copyright 2026 Ekowat),
@@ -22,6 +22,24 @@
 
 #include "WorldFont.inc"
 #include "WorldTables.inc"
+
+// One entry per audited Minecraft build.
+struct Profile {
+    const char* name;
+    const char* buildId;
+    const Binding* bindings;       // 7: Tick, Render, Begin, Color, Vertex, Mesh, MaterialGroup
+    const Binding* checks;         // material / renderer code that must match
+    unsigned checkCount;
+    unsigned long groupRva, ctorRva, deleteRva, lookupRva;
+};
+static const Profile kProfiles[2] = {
+    {"1.26.70.3", kBuildId, kBindings, kMaterialChecks,
+     sizeof(kMaterialChecks) / sizeof(kMaterialChecks[0]),
+     0x14197b28ul, 0xd9fd320ul, 0xd9ce2c8ul, 0xa1baf90ul},
+    {"1.26.71.1", kBuildId71, kBindings71, kMaterialChecks71,
+     sizeof(kMaterialChecks71) / sizeof(kMaterialChecks71[0]),
+     kGroupRva71, kCtorRva71, kDeleteRva71, kLookupRva71},
+};
 
 extern "C" {
 int pthread_mutex_trylock(void*);
@@ -213,6 +231,7 @@ struct Image {
     const Elf64Phdr* ph = nullptr;
     int count = 0;
     bool buildMatch = false;
+    const Profile* profile = nullptr;
     bool contains(uptr at, usize size, u32 flags) const {
         for (int i = 0; i < count; ++i) {
             const Elf64Phdr& h = ph[i];
@@ -269,8 +288,12 @@ int imageCallback(DlPhdrInfo* info, usize, void* arg) {
         if (h.p_type != PT_NOTE_) continue;
         const uptr start = image.base + h.p_vaddr;
         if (!image.contains(start, h.p_memsz, PF_R_)) continue;
-        if (buildIdMatches(reinterpret_cast<const u8*>(start), h.p_memsz, kBuildId))
-            image.buildMatch = true;
+        for (const Profile& candidate : kProfiles) {
+            if (buildIdMatches(reinterpret_cast<const u8*>(start), h.p_memsz, candidate.buildId)) {
+                image.buildMatch = true;
+                image.profile = &candidate;
+            }
+        }
     }
     return 1;
 }
@@ -312,11 +335,9 @@ struct alignas(8) MaterialKey {
 };
 static_assert(sizeof(MaterialKey) == 0x30, "MaterialKey layout");
 
-// 1.26.70.3 object offsets.
+// Object offsets (the same on 1.26.70.3 and 1.26.71.1).
 constexpr usize OffRendererPlayer = 0x440, OffCamera = 0x61c, OffTessellator = 0xb0;
 constexpr usize OffStateVector = 0x230, OffRotation = 0x240, OffLevel = 0x1f0;
-constexpr uptr GroupRva = 0x14197b28;
-constexpr uptr CtorRva = 0xd9fd320, DeleteRva = 0xd9ce2c8, LookupRva = 0xa1baf90;
 
 // ---------------------------------------------------------------- state ---
 leviabi::Api* gApi = nullptr;
@@ -514,6 +535,8 @@ void resolveMaterial(long long now) {
 const char* volatile gDiag = "starting";
 long long gDiagLogMs = 0;
 volatile int gTickCalls = 0;
+volatile int gColorMode = 0;
+volatile unsigned gColorRgb = 0x52E3A4u;
 volatile int gRenderCalls = 0;
 void diag(const char* why) {
     if (gDiag == why) return;
@@ -693,6 +716,27 @@ char gRenderText[160];
 bool gRenderPlaying = false;
 unsigned gRenderSerial = 0xffffffffu;
 
+float fract01(float v) {
+    int i = static_cast<int>(v);
+    v -= static_cast<float>(i);
+    return v < 0.0f ? v + 1.0f : v;
+}
+
+void hsvToRgb(float h, float s, float v, float& r, float& g, float& b) {
+    h = fract01(h) * 6.0f;
+    const int i = static_cast<int>(h);
+    const float f = h - static_cast<float>(i);
+    const float p = v * (1.0f - s), q = v * (1.0f - s * f), t = v * (1.0f - s * (1.0f - f));
+    switch (i) {
+        case 0: r = v; g = t; b = p; break;
+        case 1: r = q; g = v; b = p; break;
+        case 2: r = p; g = v; b = t; break;
+        case 3: r = p; g = q; b = v; break;
+        case 4: r = t; g = p; b = v; break;
+        default: r = v; g = p; b = q; break;
+    }
+}
+
 float easeOut(float t) {
     t = clampF(t, 0.0f, 1.0f);
     const float u = 1.0f - t;
@@ -791,13 +835,28 @@ void drawLyrics(void* renderer, void* ctx, const Pose& view, long long now) {
     const float thick = unit * 0.9f;
     const float size = unit * 0.98f;
 
+    const int colorMode = __atomic_load_n(&gColorMode, __ATOMIC_RELAXED);
+    const unsigned rgb = __atomic_load_n(&gColorRgb, __ATOMIC_RELAXED);
+    const float cr = static_cast<float>((rgb >> 16) & 255) / 255.0f;
+    const float cg = static_cast<float>((rgb >> 8) & 255) / 255.0f;
+    const float cb = static_cast<float>(rgb & 255) / 255.0f;
+    const float hueBase = static_cast<float>(now % 6000) / 6000.0f;
+
     gTessBegin(reinterpret_cast<void*>(tess), nullptr, 1, quads * 4, 0);
     for (int layer = layers - 1; layer >= 0; --layer) {
         float r, g, b;
-        if (layer == 0) {
+        const float t = static_cast<float>(layer) / static_cast<float>(layers);
+        if (colorMode == 2) {
+            // Custom: the front is the colour (a little lighter), the sides darker.
+            if (layer == 0) {
+                r = cr + (1.0f - cr) * 0.25f; g = cg + (1.0f - cg) * 0.25f; b = cb + (1.0f - cb) * 0.25f;
+            } else {
+                const float k = 0.62f - 0.34f * t;
+                r = cr * k; g = cg * k; b = cb * k;
+            }
+        } else if (layer == 0) {
             r = 0.93f; g = 0.98f; b = 1.0f;
         } else {
-            const float t = static_cast<float>(layer) / static_cast<float>(layers);
             r = 0.20f - 0.12f * t;
             g = 0.62f - 0.40f * t;
             b = 0.52f - 0.32f * t;
@@ -808,6 +867,12 @@ void drawLyrics(void* renderer, void* ctx, const Pose& view, long long now) {
             const Vec3 tr = tl + right * size;
             const Vec3 bl = tl - up * size;
             const Vec3 br = tr - up * size;
+            if (colorMode == 1) {
+                // Rainbow: hue flows along the line and over time.
+                const float h = hueBase + gGlyphs.x[i] * 0.012f;
+                if (layer == 0) hsvToRgb(h, 0.55f, 1.0f, r, g, b);
+                else hsvToRgb(h, 0.9f, 0.62f - 0.34f * t, r, g, b);
+            }
             gTessColor(reinterpret_cast<void*>(tess), r, g, b, alpha);
             gTessVertex(reinterpret_cast<void*>(tess), bl.x, bl.y, bl.z);
             gTessVertex(reinterpret_cast<void*>(tess), br.x, br.y, br.z);
@@ -901,11 +966,11 @@ void prepare() {
         nanosleep(&pause, nullptr);
     }
     if (!image.ph) { markUnavailable(Unsupported, "libminecraftpe.so not found"); return; }
-    if (!image.buildMatch) { markUnavailable(Unsupported, "Minecraft build is not 1.26.70.3"); return; }
+    if (!image.buildMatch) { markUnavailable(Unsupported, "Minecraft build is not 1.26.70.3 or 1.26.71.1"); return; }
 
     uptr addr[7];
     for (int i = 0; i < 7; ++i) {
-        const Binding& b = kBindings[i];
+        const Binding& b = image.profile->bindings[i];
         const uptr at = image.base + b.rva;
         const usize n = patternBytes(b.pattern);
         if (!image.contains(at, n, PF_R_ | PF_X_)) {
@@ -941,21 +1006,21 @@ void prepare() {
         const uptr group =
             static_cast<uptr>(static_cast<long>(at & ~static_cast<uptr>(0xfff)) + imm * 4096) +
             ((static_cast<uptr>((b >> 10) & 0xfff)) << ((b & 0x400000) ? 12 : 0)) + 32;
-        if (group != image.base + GroupRva || !image.contains(group, 8, PF_R_)) {
+        if (group != image.base + image.profile->groupRva || !image.contains(group, 8, PF_R_)) {
             markUnavailable(Mismatch, "material group address differs");
             return;
         }
         gMaterialGroup = reinterpret_cast<void*>(group);
     }
-    for (usize i = 0; i < sizeof(kMaterialChecks) / sizeof(kMaterialChecks[0]); ++i) {
-        if (!patternAt(image, kMaterialChecks[i].rva, kMaterialChecks[i].pattern)) {
+    for (unsigned i = 0; i < image.profile->checkCount; ++i) {
+        if (!patternAt(image, image.profile->checks[i].rva, image.profile->checks[i].pattern)) {
             markUnavailable(Mismatch, "material code differs from the audited build");
             return;
         }
     }
-    gMatCtor = reinterpret_cast<MaterialCtorFn>(image.base + CtorRva);
-    gMatDelete = reinterpret_cast<MaterialDeleteFn>(image.base + DeleteRva);
-    gMatLookupTarget = image.base + LookupRva;
+    gMatCtor = reinterpret_cast<MaterialCtorFn>(image.base + image.profile->ctorRva);
+    gMatDelete = reinterpret_cast<MaterialDeleteFn>(image.base + image.profile->deleteRva);
+    gMatLookupTarget = image.base + image.profile->lookupRva;
 
     gTessBegin = reinterpret_cast<TessBeginFn>(addr[2]);
     gTessColor = reinterpret_cast<TessColorFn>(addr[3]);
@@ -984,7 +1049,7 @@ void prepare() {
     __atomic_store_n(&gHooked, 1, __ATOMIC_RELEASE);
     gHooksReadyMs = nowMs();
     setState(Ready);
-    levi_log(LOG_INFO_VALUE, LogTag, "World lyrics ready (Minecraft 1.26.70.3)");
+    levi_log(LOG_INFO_VALUE, LogTag, "World lyrics ready (Minecraft %s)", image.profile->name);
 }
 
 void* installerMain(void*) {
@@ -1040,6 +1105,11 @@ void publish(const char* line, bool playing) {
     }
     gPlaying = playing ? 1 : 0;
     lockRelease(&gTextLock);
+}
+
+void setColor(int mode, unsigned rgb) {
+    __atomic_store_n(&gColorMode, mode < 0 || mode > 2 ? 0 : mode, __ATOMIC_RELAXED);
+    __atomic_store_n(&gColorRgb, rgb & 0xFFFFFFu, __ATOMIC_RELAXED);
 }
 
 State state() { return static_cast<State>(__atomic_load_n(&gState, __ATOMIC_ACQUIRE)); }

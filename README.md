@@ -1,6 +1,6 @@
 # LeviTunes
 
-> **Status: early development (1.7.3).** LeviTunes is the LeviMusic local
+> **Status: early development (1.8.1).** LeviTunes is the LeviMusic local
 > player plus a floating headphone button and an experimental **Online** source
 > (YouTube Music search and streaming, see below). Plans are in
 > [docs/ROADMAP.md](docs/ROADMAP.md). Not affiliated with Spotify,
@@ -16,12 +16,13 @@ against the current `libpreloader.so`.
 - Local music, the floating button, Glass UI, normal and 3D lyrics work on
   Minecraft Bedrock 1.2x and newer builds the launcher supports.
 - **World lyrics** (3D blocks in the game world) works **only** on Minecraft
-  **1.26.70.3**. On other builds it stays off and the 3D drum is used.
+  **1.26.70.3** and **1.26.71.1**. On other builds it stays off and the 3D
+  drum is used.
 - The Online source needs an internet connection. Singleplayer and
   multiplayer both work; the mod only plays audio and draws its own UI.
 
 ## Installation
-1. Download `LeviTunes.mcmod` (or `LeviTunes_V1.7.3.levipack`) from the
+1. Download `LeviTunes.mcmod` (or `LeviTunes_V1.8.1.levipack`) from the
    [latest release](https://github.com/dip-playzzz/LeviTunes/releases).
 2. Open it with LeviLauncher (or import it in the launcher's mod list) and
    enable **LeviTunes**.
@@ -87,7 +88,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.7.3.levipack
+./package.sh          # -> LeviTunes_V1.8.1.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads
@@ -191,8 +192,8 @@ overlay never captures touches, so it can't block the game.
 ## Settings
 Everything is in the **LeviTunes** module of the Mod Menu: volume, UI opacity
 and scale, **UI Style** (Classic / Glass), **Lyrics Style** (Normal / 3D /
-World), Show Lyrics On Screen, loop, shuffle, floating button, Pause / Stop,
-Import Songs and What's New.
+World), World Lyrics Color, Show Lyrics On Screen, floating button, Pause /
+Stop, Import Songs and What's New. Shuffle and loop are on the player panel.
 
 ## Contact
 Open an issue on the
@@ -212,20 +213,23 @@ release this tree under the GPLv3, see
 [docs/PERMISSION-OfflineMusicPlayer.txt](docs/PERMISSION-OfflineMusicPlayer.txt).
 Consider asking him to also confirm it publicly (for example on his repo).
 
-## World lyrics (Minecraft 1.26.70.3 only)
+## World lyrics (Minecraft 1.26.70.3 and 1.26.71.1 only)
 
 Set **Lyrics Style** to **World** in the Mod Menu to see the current lyric line
 as 3D blocks floating in front of you in the game world. A new line appears in
 front of you and stays where it appeared. It needs the song to have synced
 lyrics and "Show Lyrics On Screen" turned on.
 
-- Works **only** on Minecraft **1.26.70.3** (ARM64). The mod checks the game's
+- Works **only** on Minecraft **1.26.70.3** and **1.26.71.1** (ARM64). The mod checks the game's
   exact build and code before touching anything; on any other build it does
   nothing and the 3D drum is shown instead.
 - **Normal** and **3D** never touch the game, so older versions are fine.
 - Crash guard: if the game stops while World lyrics starts, it is switched
   off on the next launch.
 - Built-in pixel font: letters, digits and common symbols only.
+- **World Lyrics Color** (Mod Menu): **Mint** (default), **Rainbow** (colours
+  flow along the line) or **Custom**. For Custom, pick a colour in
+  **World Custom Color**.
 
 This module is adapted from LeviMusic (Aurelis / Lyra) by keilasenpai, which is
 adapted from World Analysis by Ekowat and BedrockTools by RadiantByte (all

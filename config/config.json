@@ -29,6 +29,8 @@
   "show_lyrics_overlay": false,
   "lyrics_style": 0,
   "ui_style": 0,
+  "world_color_mode": 0,
+  "world_color": "#52E3A4",
   "ui_lyrics_x": 0,
   "ui_lyrics_y": 0,
   "ui_lyrics_position_saved": false

@@ -86,6 +86,12 @@ void LeviTunesMod::applySetting(const char* key, const char* value) {
     } else if (strcmp(key, "ui_style") == 0) {
         mConfig.setUiStyle(parseSettingInt(value, mConfig.config().uiStyle));
         mUi.redraw();
+    } else if (strcmp(key, "world_color_mode") == 0) {
+        mConfig.setWorldColorMode(parseSettingInt(value, mConfig.config().worldColorMode));
+        mUi.redraw();
+    } else if (strcmp(key, "world_color") == 0) {
+        mConfig.setWorldColor(value);
+        mUi.redraw();
     } else if (strcmp(key, "pause_playback") == 0) {
         mPlayer.pause();
         mUi.redraw();
