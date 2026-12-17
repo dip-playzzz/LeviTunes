@@ -3,6 +3,11 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.8.2
+- Online: updated the embedded YouTube extractor (NewPipeExtractor v0.26.5 ->
+  v0.27.1, with newer YouTube "n-sig" handling) to fix songs that showed
+  "stream refused". No other changes.
+
 ## 1.8.1
 - World lyrics now also works on **Minecraft 1.26.71.1** (ARM64), next to
   1.26.70.3. The mod picks the right game profile by the game's build ID.
