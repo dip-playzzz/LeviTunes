@@ -20,10 +20,21 @@ configurations {
     patcher
 }
 
+// GlassProto.java uses android.* classes. Compile it only when a platform
+// android.jar can be found; otherwise leave it out so the rest still builds.
+def sdkRoot = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT') ?: ''
+def androidJars = sdkRoot ? fileTree(dir: "${sdkRoot}/platforms", include: 'android-*/android.jar').files.sort { it.parentFile.name } : []
+def androidJar = androidJars ? androidJars.last() : null
+if (androidJar == null) {
+    sourceSets.main.java.exclude '**/GlassProto.java'
+    logger.lifecycle('GlassProto skipped: no platform android.jar found')
+}
+
 dependencies {
     // Only used at build time by tools/CompatPatcher.
     patcher 'org.ow2.asm:asm:9.7'
     implementation "com.github.TeamNewPipe:NewPipeExtractor:${extractorVersion}"
+    if (androidJar != null) compileOnly files(androidJar)
 }
 
 tasks.register('copyDeps', Copy) {

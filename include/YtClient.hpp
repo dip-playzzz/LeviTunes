@@ -7,7 +7,7 @@
 // callers poll().
 namespace ytclient {
 
-constexpr const char* ModVersion = "1.8.2";
+constexpr const char* ModVersion = "1.9.0";
 
 constexpr int MaxResults = 200;   // searches return 20; playlists up to 200
 
@@ -83,5 +83,8 @@ bool download(const char* id, const char* dir, const char* title,
 DownloadStatus downloadPoll();
 // Loads synced lyrics from a saved .lrc file instead of the network.
 bool lyricsFromFile(const char* path);
+
+// Prototype (1.9.0): real-glass overlay test panel on/off.
+bool glassProto(bool on);
 
 } // namespace ytclient

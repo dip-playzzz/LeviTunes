@@ -3,6 +3,13 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.9.0
+- **Prototype (test only):** Mod Menu > UI Style > "Real glass (test)" shows a
+  small panel at the top of the screen with a real blur of the game picture
+  behind it (an Android view added by the online helper). It writes what worked
+  in the panel text. The normal panel is unchanged (it uses the Glass look).
+  Needs the online helper (dex) built with the Android SDK.
+
 ## 1.8.2
 - Online: updated the embedded YouTube extractor (NewPipeExtractor v0.26.5 ->
   v0.27.1, with newer YouTube "n-sig" handling) to fix songs that showed

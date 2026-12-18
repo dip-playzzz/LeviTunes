@@ -378,6 +378,7 @@ private:
     bool mShowLyrics{};
     long long mInitMs{};       // when initialize() finished (launch detection)
     bool mLaunchToggleSeen{};  // first "module enabled" event already handled
+    bool mProtoShown{};        // real-glass prototype overlay currently on
     bool mGlass{};             // UI Style = Glass (set each frame in renderUnlocked)
     bool mShowChangelog{};     // the lyrics area shows "What's new" instead
     bool mChangelogPending{};

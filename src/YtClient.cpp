@@ -17,7 +17,7 @@ jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
 // Covers, downloads and offline lyrics (helper 1.4.5 and newer).
 jni::JMethodId gResultThumb{}, gThumbFetch{}, gThumbsFinished{}, gDownload{},
     gDlState{}, gDlProgress{}, gDlId{}, gDlError{}, gLyricsFile{}, gVersion{},
-    gPrefetch{};
+    gPrefetch{}, gGlassProto{};
 bool gHasMedia{};   // helper can fetch covers and download songs
 bool gReady{};
 bool gHasLists{};   // helper knows albums / playlists (YtBridge.searchEx etc.)
@@ -229,6 +229,7 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     gLyricsFile = method("lyricsFile", "(Ljava/lang/String;)V");
     gVersion = method("version", "()Ljava/lang/String;");
     gPrefetch = method("prefetch", "(Ljava/lang/String;)V");
+    gGlassProto = method("glassProto", "(Z)V");
     gHasMedia = gResultThumb && gThumbFetch && gThumbsFinished && gDownload &&
                 gDlState && gDlProgress && gDlId && gDlError && gLyricsFile;
     gSearchState = method("searchState", "()I");
@@ -531,6 +532,18 @@ bool lyricsFromFile(const char* path) {
     jni::callStaticVoidMethodA(env, gBridge, gLyricsFile, &arg);
     if (text) jni::deleteLocalRef(env, text);
     return !jni::checkAndClearException(env, "YtBridge.lyricsFile");
+}
+
+// 1.9.0 prototype: shows or hides the real-glass test panel (helper 1.9.0+).
+bool glassProto(bool on) {
+    if (!gReady || !gGlassProto) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JValue arg{};
+    arg.z = on ? 1 : 0;
+    jni::callStaticVoidMethodA(env, gBridge, gGlassProto, &arg);
+    return !jni::checkAndClearException(env, "YtBridge.glassProto");
 }
 
 } // namespace ytclient

@@ -261,7 +261,7 @@ void ConfigManager::load() {
     mConfig.lyricsStyle = parseInteger(json, "lyrics_style", 0);
     if (mConfig.lyricsStyle < 0 || mConfig.lyricsStyle > 2) mConfig.lyricsStyle = 0;
     mConfig.uiStyle = parseInteger(json, "ui_style", 0);
-    if (mConfig.uiStyle < 0 || mConfig.uiStyle > 1) mConfig.uiStyle = 0;
+    if (mConfig.uiStyle < 0 || mConfig.uiStyle > 2) mConfig.uiStyle = 0;
     mConfig.worldColorMode = parseInteger(json, "world_color_mode", 0);
     if (mConfig.worldColorMode < 0 || mConfig.worldColorMode > 2) mConfig.worldColorMode = 0;
     {
@@ -415,7 +415,7 @@ void ConfigManager::setLyricsStyle(int value) {
 }
 
 void ConfigManager::setUiStyle(int value) {
-    if (value < 0 || value > 1) value = 0;
+    if (value < 0 || value > 2) value = 0;
     mConfig.uiStyle = value;
     writeConfig();
 }

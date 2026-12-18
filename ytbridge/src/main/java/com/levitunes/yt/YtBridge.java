@@ -86,7 +86,17 @@ public final class YtBridge {
     private YtBridge() {}
 
     public static boolean ping() { return true; }
-    public static String version() { return "1.8.2"; }
+    /** 1.9.0 prototype: real-glass overlay on/off. No-op if GlassProto is not in this dex. */
+    public static void glassProto(boolean on) {
+        try {
+            Class<?> c = Class.forName("com.levitunes.yt.GlassProto");
+            c.getMethod("set", boolean.class).invoke(null, on);
+        } catch (Throwable ignored) {
+            // The helper was built without android.jar: the prototype is simply absent.
+        }
+    }
+
+    public static String version() { return "1.9.0"; }
 
     // ---- search -----------------------------------------------------------
 

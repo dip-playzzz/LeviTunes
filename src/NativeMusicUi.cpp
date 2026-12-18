@@ -321,7 +321,7 @@ void NativeMusicUi::initializeSettingsEntries() {
     snprintf(uiStyle, sizeof(uiStyle), "%d", mConfig->config().uiStyle);
     setConfigEntry(mSettings[mSettingCount++], "ui_style",
                    "UI Style", leviabi::ConfigType::Radio, uiStyle,
-                   "Classic,Glass");
+                   "Classic,Glass,Real glass (test)");
     setConfigEntry(mSettings[mSettingCount++], "pause_playback",
                    "Pause Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
@@ -2227,7 +2227,14 @@ void NativeMusicUi::renderUnlocked() {
 
     // --- palette (LeviVC-style soft dark surfaces, mint accent) -----------
     const bool dark = useDarkTheme();
-    mGlass = mConfig->config().uiStyle == 1;
+    mGlass = mConfig->config().uiStyle >= 1;
+    {   // Style 2 = Glass + the real-glass prototype overlay (Android view with blur).
+        const bool wantProto = mConfig->config().uiStyle == 2;
+        if (wantProto != mProtoShown && ytclient::isReady()) {
+            ytclient::glassProto(wantProto);
+            mProtoShown = wantProto;
+        }
+    }
     // Glass keeps the small grey text brighter so it reads on a see-through card.
     const u32 textC     = mGlass ? (dark ? 0xFFFFFFFFu : 0xFF12151Bu)
                                  : (dark ? 0xFFF2F4F8u : 0xFF1B1E25u);
