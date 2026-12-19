@@ -64,6 +64,11 @@
     "shuffle_enabled": {
       "type": "boolean"
     },
+    "auto_radio": {
+      "description": "When a YouTube Music song ends and nothing else is queued, keep playing similar songs.",
+      "type": "boolean",
+      "default": true
+    },
     "show_floating_button": {
       "description": "Show the floating headphone button that shows/hides the player panel.",
       "type": "boolean",

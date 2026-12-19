@@ -108,7 +108,7 @@ public final class YtBridge {
         }
     }
 
-    public static String version() { return "1.9.1"; }
+    public static String version() { return "1.10.1"; }
 
     // ---- search -----------------------------------------------------------
 
@@ -305,6 +305,50 @@ public final class YtBridge {
         if (!s.isEmpty() && s.indexOf(' ') < 0 && s.indexOf('/') < 0)
             return "https://www.youtube.com/playlist?list=" + s;
         return s;
+    }
+
+    // ---- radio (songs like the one playing) --------------------------------
+    // A separate channel, so it never disturbs the search / list on screen.
+    private static volatile int radioState = IDLE;
+    private static volatile int radioGen;
+    private static volatile List<Item> radioItems = Collections.emptyList();
+
+    /** Loads YouTube's mix ("radio") for a video; the seed itself is left out. */
+    public static void radioStart(final String videoId) {
+        final int gen = ++radioGen;
+        radioState = BUSY;
+        radioItems = Collections.emptyList();
+        POOL.execute(() -> {
+            try {
+                ensureInit();
+                String seed = videoId == null ? "" : videoId.trim();
+                if (seed.isEmpty()) { radioState = ERROR; return; }
+                PlaylistInfo info = PlaylistInfo.getInfo(
+                        "https://www.youtube.com/watch?v=" + seed + "&list=RD" + seed);
+                List<Item> out = new ArrayList<>();
+                addTracks(out, info.getRelatedItems(), "");
+                for (int i = out.size() - 1; i >= 0; --i)
+                    if (out.get(i).id.equals(seed)) out.remove(i);
+                if (gen != radioGen) return;
+                radioItems = out;
+                radioState = out.isEmpty() ? ERROR : DONE;
+            } catch (Throwable t) {
+                if (gen != radioGen) return;
+                radioState = ERROR;
+            }
+        });
+    }
+
+    public static int radioState() { return radioState; }
+    public static int radioCount() { return radioItems.size(); }
+
+    /** One radio song as "id TAB title TAB artist TAB seconds TAB thumb". */
+    public static String radioItem(int i) {
+        List<Item> list = radioItems;
+        if (i < 0 || i >= list.size()) return "";
+        Item it = list.get(i);
+        return it.id + "\t" + it.title.replace('\t', ' ') + "\t" + it.artist.replace('\t', ' ')
+                + "\t" + it.seconds + "\t" + it.thumb;
     }
 
     public static int searchState() { return searchState; }

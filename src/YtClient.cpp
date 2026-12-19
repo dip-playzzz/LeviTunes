@@ -17,7 +17,8 @@ jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
 // Covers, downloads and offline lyrics (helper 1.4.5 and newer).
 jni::JMethodId gResultThumb{}, gThumbFetch{}, gThumbsFinished{}, gDownload{},
     gDlState{}, gDlProgress{}, gDlId{}, gDlError{}, gLyricsFile{}, gVersion{},
-    gPrefetch{}, gGlassProto{}, gGlassRect{};
+    gPrefetch{}, gGlassProto{}, gGlassRect{}, gRadioStart{}, gRadioState{},
+    gRadioCount{}, gRadioItem{};
 bool gHasMedia{};   // helper can fetch covers and download songs
 bool gReady{};
 bool gHasLists{};   // helper knows albums / playlists (YtBridge.searchEx etc.)
@@ -231,6 +232,10 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     gPrefetch = method("prefetch", "(Ljava/lang/String;)V");
     gGlassProto = method("glassProto", "(Z)V");
     gGlassRect = method("glassRect", "(FFFFFIIZ)V");
+    gRadioStart = method("radioStart", "(Ljava/lang/String;)V");
+    gRadioState = method("radioState", "()I");
+    gRadioCount = method("radioCount", "()I");
+    gRadioItem = method("radioItem", "(I)Ljava/lang/String;");
     gHasMedia = gResultThumb && gThumbFetch && gThumbsFinished && gDownload &&
                 gDlState && gDlProgress && gDlId && gDlError && gLyricsFile;
     gSearchState = method("searchState", "()I");
@@ -559,6 +564,50 @@ bool glassRect(float x, float y, float w, float h, float radius, int viewW,
     args[5].i = viewW; args[6].i = viewH; args[7].z = visible ? 1 : 0;
     jni::callStaticVoidMethodA(env, gBridge, gGlassRect, args);
     return !jni::checkAndClearException(env, "YtBridge.glassRect");
+}
+
+// ---- radio: songs like the one playing (helper 1.10.1+) ------------------
+bool hasRadioSupport() {
+    return gReady && gRadioStart && gRadioState && gRadioCount && gRadioItem;
+}
+
+bool radioStart(const char* videoId) {
+    if (!hasRadioSupport() || !videoId || !videoId[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString text = jni::newStringUtf(env, videoId);
+    jni::JValue arg{};
+    arg.l = text;
+    jni::callStaticVoidMethodA(env, gBridge, gRadioStart, &arg);
+    if (text) jni::deleteLocalRef(env, text);
+    return !jni::checkAndClearException(env, "YtBridge.radioStart");
+}
+
+int radioState() {
+    if (!hasRadioSupport()) return Idle;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return Idle;
+    return callInt(env, gRadioState, nullptr);
+}
+
+int radioCount() {
+    if (!hasRadioSupport()) return 0;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return 0;
+    return callInt(env, gRadioCount, nullptr);
+}
+
+bool radioItem(int index, char* line, usize capacity) {
+    if (!hasRadioSupport() || !line || capacity == 0) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JValue arg{};
+    arg.i = index;
+    return callString(env, gRadioItem, &arg, line, capacity);
 }
 
 } // namespace ytclient

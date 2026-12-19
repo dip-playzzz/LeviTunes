@@ -130,6 +130,14 @@ private:
     void startOnlineItem(const OnlineItem& item);
     void pollOnlineUnlocked();
     void advanceOnline(int direction, bool fromCompletion);
+    void advanceCore(int direction, bool fromCompletion);
+    bool queuePush(const OnlineItem& item, bool front);
+    bool queuePopAndStart();
+    void queueRemove(int index);
+    void openQueueView();
+    void refreshQueueView();
+    bool requestRadio();
+    void pollRadio();
     void setOnlineStatus(const char* text);
     // Synced lyrics view (tap the song title in the player strip).
     struct LyricLine {
@@ -360,6 +368,16 @@ private:
     int mMenuAction[8]{};
     int mMenuArg[8]{};
     OnlineItem mOnlineItems[ytclient::MaxResults]{};
+    static constexpr int QueueCap = 64;
+    OnlineItem mQueue[QueueCap]{};
+    int mQueueCount{};
+    unsigned mStartSerial{};
+    bool mRadioMode{};          // radio songs are the current context
+    bool mRadioPending{};
+    unsigned mRadioSerial{};
+    long long mRadioStartMs{};
+    char mRadioRecent[32][16]{};
+    int mRadioRecentPos{};
     int mOnlineCount{};
     int mOnlineSearchState{};
     int mOnlineStreamState{};

@@ -7,7 +7,7 @@
 // callers poll().
 namespace ytclient {
 
-constexpr const char* ModVersion = "1.9.1";
+constexpr const char* ModVersion = "1.10.1";
 
 constexpr int MaxResults = 200;   // searches return 20; playlists up to 200
 
@@ -87,6 +87,14 @@ bool lyricsFromFile(const char* path);
 // Real glass (UI Style 2): master switch, and the native panel's rectangle in
 // the mod's pixel space (the helper blurs the game picture behind it).
 bool glassProto(bool on);
+
+// Radio: songs like a given video. Separate from search, so the list on screen
+// is never touched. radioItem() fills "id<TAB>title<TAB>artist<TAB>seconds<TAB>thumb".
+bool hasRadioSupport();
+bool radioStart(const char* videoId);
+int radioState();   // State
+int radioCount();
+bool radioItem(int index, char* line, usize capacity);
 bool glassRect(float x, float y, float w, float h, float radius, int viewW,
                int viewH, bool visible);
 

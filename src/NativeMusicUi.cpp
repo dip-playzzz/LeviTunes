@@ -53,6 +53,7 @@ static constexpr int ControlSourceCycle = 19;
 static constexpr int ControlListArea = 20;
 static constexpr int ControlLyrics = 21;
 static constexpr int ControlDownload = 22;
+static constexpr int ControlRadio = 23;
 static constexpr int ControlSourceBase = 40;
 static constexpr int ControlRowBase = 100;
 static constexpr int ControlRowMenuBase = 5000;   // "..." button of row N
@@ -62,7 +63,7 @@ static constexpr int ControlMenuItemBase = 7000;  // popup menu slot N
 enum MenuAction {
     MaFav = 1, MaChoose, MaArtist, MaRemoveFromList, MaOpen, MaSaveLive,
     MaRename, MaDelete, MaAddTo, MaNewPlaylist, MaMore, MaDownload,
-    MaDeleteDownload
+    MaDeleteDownload, MaPlayNext, MaAddQueue, MaViewQueue, MaRemoveQueue
 };
 
 static long long monotonicMs() {
@@ -944,6 +945,11 @@ int NativeMusicUi::classifyControl(float x, float y, float panelX,
             panelY + (PlayerY + 4.0f) * scale, 48.0f * scale, 24.0f * scale))
         return ControlDownload;
 
+    // Small "RADIO" switch above the shuffle button (auto radio on/off).
+    if (hit(x, y, panelX + (ControlCenterX[0] - 20.0f) * scale,
+            panelY + (PlayerY - 3.0f) * scale, 70.0f * scale, 12.0f * scale))
+        return ControlRadio;
+
     // Song title / artwork area of the player strip opens the lyrics view.
     if (hit(x, y, panelX + (PlayerX + 2.0f) * scale,
             panelY + (PlayerY + 2.0f) * scale,
@@ -1126,10 +1132,142 @@ void NativeMusicUi::selectTrackInternal(int globalIndex, bool autoplay,
 }
 
 bool NativeMusicUi::startPlayback(const char* path) {
+    ++mStartSerial;
     return mPlayer->play(path);
 }
 
+bool NativeMusicUi::queuePush(const OnlineItem& item, bool front) {
+    if (!item.id[0] || mQueueCount >= QueueCap) return false;
+    if (front) {
+        for (int i = mQueueCount; i > 0; --i) mQueue[i] = mQueue[i - 1];
+        mQueue[0] = item;
+    } else {
+        mQueue[mQueueCount] = item;
+    }
+    ++mQueueCount;
+    return true;
+}
+
+void NativeMusicUi::queueRemove(int index) {
+    if (index < 0 || index >= mQueueCount) return;
+    for (int i = index; i + 1 < mQueueCount; ++i) mQueue[i] = mQueue[i + 1];
+    --mQueueCount;
+}
+
+bool NativeMusicUi::queuePopAndStart() {
+    while (mQueueCount > 0) {
+        OnlineItem item = mQueue[0];
+        queueRemove(0);
+        const unsigned before = mStartSerial;
+        if (startListItem(item) && (mStartSerial != before || item.kind == OiLocal))
+            return true;
+    }
+    return false;
+}
+
+void NativeMusicUi::openQueueView() {
+    saveBackState();
+    mOnlineView = ViewList;
+    mListSource = -3;   // the play queue
+    copyString(mListTitle, sizeof(mListTitle), "Up next");
+    mOnlineCount = 0;
+    for (int i = 0; i < mQueueCount && mOnlineCount < ytclient::MaxResults; ++i)
+        mOnlineItems[mOnlineCount++] = mQueue[i];
+    mOnlineSearchState = ytclient::Done;
+    mScrollPx = 0.0f; mFlingVel = 0.0f; mPage = 0;
+    setOnlineStatus(mQueueCount ? "" : "The queue is empty");
+}
+
+void NativeMusicUi::refreshQueueView() {
+    if (!(mOnlineView == ViewList && mListSource == -3)) return;
+    mOnlineCount = 0;
+    for (int i = 0; i < mQueueCount && mOnlineCount < ytclient::MaxResults; ++i)
+        mOnlineItems[mOnlineCount++] = mQueue[i];
+    setOnlineStatus(mQueueCount ? "" : "The queue is empty");
+    clampScroll();
+}
+
+bool NativeMusicUi::requestRadio() {
+    if (mRadioPending) return true;
+    if (!ytclient::hasRadioSupport()) return false;
+    if (mOnlinePlay.kind != OiSong || strlen(mOnlinePlay.id) != 11) return false;
+    if (!ytclient::radioStart(mOnlinePlay.id)) return false;
+    copyString(mRadioRecent[mRadioRecentPos], sizeof(mRadioRecent[0]), mOnlinePlay.id);
+    mRadioRecentPos = (mRadioRecentPos + 1) % 32;
+    mRadioPending = true;
+    mRadioSerial = mStartSerial;
+    mRadioStartMs = monotonicMs();
+    setOnlineStatus("Auto radio: finding similar songs...");
+    return true;
+}
+
+void NativeMusicUi::pollRadio() {
+    if (!mRadioPending) return;
+    const int st = ytclient::radioState();
+    const bool timedOut = monotonicMs() - mRadioStartMs > 30000;
+    if (st == ytclient::Busy && !timedOut) return;
+    mRadioPending = false;
+    if (mStartSerial != mRadioSerial) return;   // the user picked something else
+    if (st != ytclient::Done) {
+        setOnlineStatus(timedOut ? "Auto radio: took too long" : "Auto radio: nothing found");
+        return;
+    }
+    const int n = ytclient::radioCount();
+    for (int i = 0; i < n && mQueueCount < QueueCap; ++i) {
+        char line[560]{};
+        if (!ytclient::radioItem(i, line, sizeof(line))) continue;
+        char* f[5] = {line, nullptr, nullptr, nullptr, nullptr};
+        int found = 1;
+        for (char* p = line; *p && found < 5; ++p)
+            if (*p == '\t') { *p = 0; f[found++] = p + 1; }
+        if (found < 2 || strlen(f[0]) != 11) continue;
+        bool dup = false;
+        for (int r = 0; r < 32 && !dup; ++r)
+            if (strcmp(mRadioRecent[r], f[0]) == 0) dup = true;
+        for (int q = 0; q < mQueueCount && !dup; ++q)
+            if (strcmp(mQueue[q].id, f[0]) == 0) dup = true;
+        if (dup) continue;
+        OnlineItem item{};
+        item.kind = OiSong;
+        copyString(item.id, sizeof(item.id), f[0]);
+        copyString(item.title, sizeof(item.title), f[1]);
+        if (found > 2) copyString(item.artist, sizeof(item.artist), f[2]);
+        if (found > 3 && f[3]) {
+            int sec = 0;
+            for (const char* d = f[3]; *d >= '0' && *d <= '9'; ++d) sec = sec * 10 + (*d - '0');
+            item.seconds = sec;
+        }
+        if (found > 4 && f[4]) copyString(item.thumb, sizeof(item.thumb), f[4]);
+        if (queuePush(item, false)) {
+            copyString(mRadioRecent[mRadioRecentPos], sizeof(mRadioRecent[0]), item.id);
+            mRadioRecentPos = (mRadioRecentPos + 1) % 32;
+        }
+    }
+    if (mQueueCount > 0) {
+        mRadioMode = true;
+        setOnlineStatus("");
+        queuePopAndStart();
+    } else {
+        setOnlineStatus("Auto radio: nothing new found");
+    }
+}
+
 void NativeMusicUi::advanceTrack(int direction, bool fromCompletion) {
+    const bool yt = mSnapshot.hasMedia && strncmp(mSnapshot.path, "yt:", 3) == 0;
+    const bool loopOne = fromCompletion && mConfig->config().loopMode == 2;
+    if (direction > 0 && !loopOne) {
+        if (mQueueCount > 0 && queuePopAndStart()) return;
+        if (yt && mRadioMode && mConfig->config().autoRadio && requestRadio()) return;
+    }
+    const unsigned before = mStartSerial;
+    advanceCore(direction, fromCompletion);
+    if (fromCompletion && direction > 0 && yt && !loopOne &&
+        mStartSerial == before && mConfig->config().autoRadio &&
+        !mOnlinePendingActive)
+        requestRadio();
+}
+
+void NativeMusicUi::advanceCore(int direction, bool fromCompletion) {
     if (mSnapshot.hasMedia && strncmp(mSnapshot.path, "yt:", 3) == 0) {
         advanceOnline(direction, fromCompletion);
         return;
@@ -1323,6 +1461,11 @@ void NativeMusicUi::activateControl(int control) {
         advanceTrack(-1, false);
     } else if (control == ControlTrackNext) {
         advanceTrack(1, false);
+    } else if (control == ControlRadio) {
+        const bool now = !mConfig->config().autoRadio;
+        mConfig->setAutoRadio(now);
+        toast(now ? "Auto radio on: similar songs play after the queue"
+                  : "Auto radio off");
     } else if (control == ControlShuffle) {
         mConfig->setShuffleEnabled(!mConfig->config().shuffleEnabled);
     } else if (control == ControlLoop) {
@@ -2631,12 +2774,11 @@ void NativeMusicUi::renderUnlocked() {
 
     if (mShowLyrics && mShowChangelog) {
         static const char* const lines[] = {
-            "New: World lyrics also work on Minecraft 1.26.71.1",
-            "New: World Lyrics Color (Mint, Rainbow or Custom) in the Mod Menu",
+            "New: play queue. Song \"...\" menu > Play next / Add to queue",
+            "New: auto radio keeps similar songs playing (RADIO above shuffle)",
+            "World lyrics also work on Minecraft 1.26.71.1",
+            "World Lyrics Color (Mint, Rainbow or Custom) in the Mod Menu",
             "Shuffle and Loop moved out of the Mod Menu (still on the player)",
-            "World lyrics (Lyrics Style > World): 3D blocks in the game world",
-            "Glass look (Mod Menu > UI Style): translucent liquid-glass panel",
-            "3D lyrics (Mod Menu > Lyrics Style): extruded text on a rolling drum",
         };
         char heading[40]{};
         snprintf(heading, sizeof(heading), "What's new in %s", ytclient::ModVersion);
@@ -2792,6 +2934,18 @@ void NativeMusicUi::renderUnlocked() {
     addText(stripX + 246 * s, stripY + 33 * s, smallFont - 1 * s, "LYRICS",
             mShowLyrics ? accent : dimC);
 
+    {
+        const bool radioOn = mConfig->config().autoRadio;
+        addText(panelX + (ControlCenterX[0] - 12.0f) * s, stripY + 1 * s, smallFont - 1 * s,
+                "RADIO",
+                mPressedControl == ControlRadio || radioOn ? accent : dimC);
+        if (mQueueCount > 0) {
+            char qn[8]{};
+            snprintf(qn, sizeof(qn), "%d", mQueueCount);
+            addText(panelX + (ControlCenterX[0] + 44.0f) * s, stripY + 1 * s,
+                    smallFont - 1 * s, qn, mutedC);
+        }
+    }
     // Transport controls.
     static const int controlIds[5] = {ControlShuffle, ControlTrackPrev,
                                       ControlPlayPause, ControlTrackNext,
@@ -2958,6 +3112,7 @@ void NativeMusicUi::startOnlineItem(const OnlineItem& item) {
         setOnlineStatus("Still loading the previous track...");
         return;
     }
+    ++mStartSerial;
     // Copy first: `item` may point into mOnlineItems.
     OnlineItem copy = item;
     {
@@ -3017,6 +3172,7 @@ void* NativeMusicUi::onlinePlayThreadMain(void*) {
 // Caller holds mUiBusy.
 void NativeMusicUi::pollOnlineUnlocked() {
     bool changed = false;
+    if (mRadioPending) { pollRadio(); changed = true; }
 
     const int threadState = __atomic_load_n(&mOnlineThreadState, __ATOMIC_ACQUIRE);
     if (threadState == 2 || threadState == 3) {
@@ -3757,6 +3913,12 @@ bool NativeMusicUi::startListItem(const OnlineItem& item) {
 void NativeMusicUi::activateOnlineRow(int row) {
     if (row < 0 || row >= mOnlineCount) return;
     OnlineItem item = mOnlineItems[row];   // the list may be replaced below
+    mRadioMode = false;                    // the user picked a song themselves
+    if (mOnlineView == ViewList && mListSource == -3 &&
+        (item.kind == OiSong || item.kind == OiLocal)) {
+        queueRemove(row);                  // jump to it: it leaves the queue
+        refreshQueueView();
+    }
     if (item.kind == OiSong || item.kind == OiLocal) startListItem(item);
     else if (item.kind == OiAlbum || item.kind == OiYtList)
         openRemoteList(item.id, item.title, -1);
@@ -3957,6 +4119,12 @@ void NativeMusicUi::buildMenu() {
         return;
     }
     if (item.kind == OiSong || item.kind == OiLocal) {
+        if (mOnlineView == ViewList && mListSource == -3)
+            add("Remove from queue", MaRemoveQueue, mMenuRow);
+        else {
+            add("Play next", MaPlayNext);
+            add("Add to queue", MaAddQueue);
+        }
         const bool fav = mStore.inFavourites(item.id);
         add(fav ? "Remove from favourites" : "Add to favourites", MaFav);
         add("Add to playlist...", MaChoose);
@@ -3974,6 +4142,11 @@ void NativeMusicUi::buildMenu() {
         if (mOnline && mOnlineView == ViewList && mListSource >= 0 &&
             !mStore.isLive(mListSource))
             add("Remove from this playlist", MaRemoveFromList, mMenuRow);
+        if (mQueueCount > 0 && !(mOnlineView == ViewList && mListSource == -3)) {
+            char label[44]{};
+            snprintf(label, sizeof(label), "View queue (%d)", mQueueCount);
+            add(label, MaViewQueue);
+        }
     } else if (item.kind == OiAlbum || item.kind == OiYtList) {
         add("Open", MaOpen);
         add("Save as live playlist", MaSaveLive);
@@ -4003,6 +4176,27 @@ void NativeMusicUi::activateMenu(int slot) {
         closeMenu();
         break;
     }
+    case MaPlayNext:
+    case MaAddQueue:
+        if (queuePush(item, action == MaPlayNext)) {
+            snprintf(message, sizeof(message), action == MaPlayNext
+                     ? "Plays next (%d in queue)" : "Added to queue (%d)", mQueueCount);
+            toast(message);
+        } else {
+            toast("Queue is full");
+        }
+        closeMenu();
+        break;
+    case MaViewQueue:
+        closeMenu();
+        openQueueView();
+        break;
+    case MaRemoveQueue:
+        queueRemove(arg);
+        refreshQueueView();
+        toast("Removed from queue");
+        closeMenu();
+        break;
     case MaChoose:
         mMenuMode = 1;
         mMenuPage = 0;

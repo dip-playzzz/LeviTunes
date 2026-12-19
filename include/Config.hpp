@@ -16,6 +16,7 @@ struct LeviTunesConfig {
     int uiMode; // 0=follow system, 1=dark, 2=light
     int loopMode; // 0=off, 1=all, 2=one
     bool shuffleEnabled;
+    bool autoRadio;
 
     // Persisted panel/UI state. The panel stays disabled by default; only its
     // geometry/navigation state is restored when the user opens it again.
@@ -63,6 +64,7 @@ public:
     void setWorldColorMode(int mode);
     void setWorldColor(const char* text);   // "#RRGGBB" or "#AARRGGBB"
     void setShuffleEnabled(bool enabled);
+    void setAutoRadio(bool enabled);
     void setShowFloatingButton(bool enabled);
     void saveButtonPosition(int buttonX, int buttonY, bool positionSaved);
     void setShowLyricsOverlay(bool enabled);

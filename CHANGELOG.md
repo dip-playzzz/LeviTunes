@@ -3,6 +3,15 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.10.1
+- **Play queue.** In a song's "..." menu: "Play next" and "Add to queue". "View
+  queue (N)" shows what is coming; tap a song to jump to it, or remove it from
+  its menu. The queue plays before anything else and lasts until the game closes.
+- **Auto radio.** When a YouTube Music song ends and nothing is queued, similar
+  songs (YouTube's mix for that song) are added to the queue and keep playing.
+  Switch it with the small RADIO text above the shuffle button (on by default).
+  Needs the helper files from this version.
+
 ## 1.9.1
 - **Real glass (test) now sits behind the player panel.** UI Style > "Real glass
   (test)" blurs the game picture right behind the panel (an Android view from the
