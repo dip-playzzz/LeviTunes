@@ -33,6 +33,7 @@ void publish(const char* line, bool playing);
 
 // Colour of the blocks: mode 0 = mint (default), 1 = rainbow, 2 = custom 0xRRGGBB.
 void setColor(int mode, unsigned rgb);
+void setGlow(bool on);
 
 State state();
 bool inWorld();              // the game ticked a local player in the last second

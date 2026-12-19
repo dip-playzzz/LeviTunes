@@ -3,6 +3,14 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.10.2
+- **World Lyrics Glow** (Mod Menu, on by default): World lyrics get brighter side
+  colours and a soft halo behind the blocks so they stay readable at night.
+- The "What's New" button was removed from the Mod Menu (it made room for the
+  Glow setting).
+- UI Style option renamed from "Real glass (test)" to "Real glass" so the full
+  name fits.
+
 ## 1.10.1
 - **Play queue.** In a song's "..." menu: "Play next" and "Add to queue". "View
   queue (N)" shows what is coming; tap a song to jump to it, or remove it from

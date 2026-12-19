@@ -322,7 +322,7 @@ void NativeMusicUi::initializeSettingsEntries() {
     snprintf(uiStyle, sizeof(uiStyle), "%d", mConfig->config().uiStyle);
     setConfigEntry(mSettings[mSettingCount++], "ui_style",
                    "UI Style", leviabi::ConfigType::Radio, uiStyle,
-                   "Classic,Glass,Real glass (test)");
+                   "Classic,Glass,Real glass");
     setConfigEntry(mSettings[mSettingCount++], "pause_playback",
                    "Pause Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
@@ -330,8 +330,9 @@ void NativeMusicUi::initializeSettingsEntries() {
     setConfigEntry(mSettings[mSettingCount++], "import_songs",
                    "Import Songs (Google Files)",
                    leviabi::ConfigType::Button, "");
-    setConfigEntry(mSettings[mSettingCount++], "show_changelog",
-                   "What's New", leviabi::ConfigType::Button, "");
+    setConfigEntry(mSettings[mSettingCount++], "world_glow",
+                   "World Lyrics Glow", leviabi::ConfigType::Toggle,
+                   mConfig->config().worldGlow ? "true" : "false");
 }
 
 void NativeMusicUi::shutdown() {
@@ -4599,6 +4600,7 @@ void NativeMusicUi::drawLyricsOverlay() {
         // lyrics only show while it cannot (menus, loading, or no support).
         worldlyrics::setColor(mConfig->config().worldColorMode,
                               mConfig->config().worldColorRgb);
+        worldlyrics::setGlow(mConfig->config().worldGlow);
         worldlyrics::publish(first ? first : "", mSnapshot.playing);
         if (worldlyrics::state() == worldlyrics::Ready && worldlyrics::inWorld() &&
             worldlyrics::drawing())

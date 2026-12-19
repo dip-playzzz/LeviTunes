@@ -37,6 +37,7 @@ void ConfigManager::defaults() {
     mConfig.loopMode = 0;
     mConfig.shuffleEnabled = false;
     mConfig.autoRadio = true;
+    mConfig.worldGlow = true;
     mConfig.uiPanelX = 0;
     mConfig.uiPanelY = 0;
     mConfig.uiPanelPositionSaved = false;
@@ -236,6 +237,7 @@ void ConfigManager::load() {
     if (mConfig.loopMode < 0 || mConfig.loopMode > 2) mConfig.loopMode = 0;
     mConfig.shuffleEnabled = parseBoolean(json, "shuffle_enabled", false);
     mConfig.autoRadio = parseBoolean(json, "auto_radio", true);
+    mConfig.worldGlow = parseBoolean(json, "world_glow", true);
 
     mConfig.uiPanelX = parseInteger(json, "ui_panel_x", mConfig.uiPanelX);
     mConfig.uiPanelY = parseInteger(json, "ui_panel_y", mConfig.uiPanelY);
@@ -310,6 +312,7 @@ void ConfigManager::writeConfig() {
                    "  \"loop_mode\": %d,\n"
                    "  \"shuffle_enabled\": %s,\n"
                    "  \"auto_radio\": %s,\n"
+                   "  \"world_glow\": %s,\n"
                    "  \"ui_panel_x\": %d,\n"
                    "  \"ui_panel_y\": %d,\n"
                    "  \"ui_panel_position_saved\": %s,\n"
@@ -336,6 +339,7 @@ void ConfigManager::writeConfig() {
                    mConfig.uiMode, mConfig.loopMode,
                    mConfig.shuffleEnabled ? "true" : "false",
                    mConfig.autoRadio ? "true" : "false",
+                   mConfig.worldGlow ? "true" : "false",
                    mConfig.uiPanelX, mConfig.uiPanelY,
                    mConfig.uiPanelPositionSaved ? "true" : "false",
                    mConfig.uiSortMode, mConfig.uiPage, mConfig.uiSourceOffset,
@@ -452,6 +456,11 @@ void ConfigManager::setShuffleEnabled(bool enabled) {
 
 void ConfigManager::setAutoRadio(bool enabled) {
     mConfig.autoRadio = enabled;
+    writeConfig();
+}
+
+void ConfigManager::setWorldGlow(bool enabled) {
+    mConfig.worldGlow = enabled;
     writeConfig();
 }
 

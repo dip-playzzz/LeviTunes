@@ -64,6 +64,11 @@
     "shuffle_enabled": {
       "type": "boolean"
     },
+    "world_glow": {
+      "description": "World lyrics: brighter, glowing blocks so they stay readable at night.",
+      "type": "boolean",
+      "default": true
+    },
     "auto_radio": {
       "description": "When a YouTube Music song ends and nothing else is queued, keep playing similar songs.",
       "type": "boolean",

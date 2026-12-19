@@ -536,6 +536,7 @@ const char* volatile gDiag = "starting";
 long long gDiagLogMs = 0;
 volatile int gTickCalls = 0;
 volatile int gColorMode = 0;
+volatile int gGlow = 1;
 volatile unsigned gColorRgb = 0x52E3A4u;
 volatile int gRenderCalls = 0;
 void diag(const char* why) {
@@ -830,8 +831,10 @@ void drawLyrics(void* renderer, void* ctx, const Pose& view, long long now) {
     if (alpha <= 0.01f) return;
 
     int layers = gGlyphs.count <= 500 ? 4 : (gGlyphs.count <= 1100 ? 3 : 2);
-    while (layers > 1 && gGlyphs.count * layers > MaxQuads) --layers;
-    const int quads = gGlyphs.count * layers;
+    const bool glow = __atomic_load_n(&gGlow, __ATOMIC_RELAXED) != 0;
+    const int haloQuads = glow ? gGlyphs.count : 0;
+    while (layers > 1 && gGlyphs.count * layers + haloQuads > MaxQuads) --layers;
+    const int quads = gGlyphs.count * layers + haloQuads;
     const float thick = unit * 0.9f;
     const float size = unit * 0.98f;
 
@@ -843,6 +846,29 @@ void drawLyrics(void* renderer, void* ctx, const Pose& view, long long now) {
     const float hueBase = static_cast<float>(now % 6000) / 6000.0f;
 
     gTessBegin(reinterpret_cast<void*>(tess), nullptr, 1, quads * 4, 0);
+    if (glow) {
+        // Soft halo: a larger, faint copy of every block behind the text, in the
+        // text colour. It makes the line readable against a dark night sky.
+        float hr = 0.25f, hg = 0.95f, hb = 0.75f;
+        if (colorMode == 2) { hr = cr; hg = cg; hb = cb; }
+        const float haloSize = size * 1.9f;
+        const float pad = (haloSize - size) * 0.5f;
+        const Vec3 origin = rel + dir * (thick * static_cast<float>(layers));
+        for (int i = 0; i < gGlyphs.count; ++i) {
+            const Vec3 tl = origin + right * (gGlyphs.x[i] * unit - pad) +
+                            up * (gGlyphs.y[i] * unit + pad);
+            const Vec3 tr = tl + right * haloSize;
+            const Vec3 bl = tl - up * haloSize;
+            const Vec3 br = tr - up * haloSize;
+            if (colorMode == 1)
+                hsvToRgb(hueBase + gGlyphs.x[i] * 0.012f, 0.8f, 1.0f, hr, hg, hb);
+            gTessColor(reinterpret_cast<void*>(tess), hr, hg, hb, alpha * 0.22f);
+            gTessVertex(reinterpret_cast<void*>(tess), bl.x, bl.y, bl.z);
+            gTessVertex(reinterpret_cast<void*>(tess), br.x, br.y, br.z);
+            gTessVertex(reinterpret_cast<void*>(tess), tr.x, tr.y, tr.z);
+            gTessVertex(reinterpret_cast<void*>(tess), tl.x, tl.y, tl.z);
+        }
+    }
     for (int layer = layers - 1; layer >= 0; --layer) {
         float r, g, b;
         const float t = static_cast<float>(layer) / static_cast<float>(layers);
@@ -861,6 +887,12 @@ void drawLyrics(void* renderer, void* ctx, const Pose& view, long long now) {
             g = 0.62f - 0.40f * t;
             b = 0.52f - 0.32f * t;
         }
+        if (glow && layer > 0 && colorMode != 1) {
+            r = r * 1.55f + 0.08f; g = g * 1.55f + 0.08f; b = b * 1.55f + 0.08f;
+            if (r > 1.0f) r = 1.0f;
+            if (g > 1.0f) g = 1.0f;
+            if (b > 1.0f) b = 1.0f;
+        }
         const Vec3 origin = rel + dir * (thick * static_cast<float>(layer));
         for (int i = 0; i < gGlyphs.count; ++i) {
             const Vec3 tl = origin + right * (gGlyphs.x[i] * unit) + up * (gGlyphs.y[i] * unit);
@@ -871,7 +903,7 @@ void drawLyrics(void* renderer, void* ctx, const Pose& view, long long now) {
                 // Rainbow: hue flows along the line and over time.
                 const float h = hueBase + gGlyphs.x[i] * 0.012f;
                 if (layer == 0) hsvToRgb(h, 0.55f, 1.0f, r, g, b);
-                else hsvToRgb(h, 0.9f, 0.62f - 0.34f * t, r, g, b);
+                else hsvToRgb(h, 0.9f, (glow ? 0.95f : 0.62f) - (glow ? 0.2f : 0.34f) * t, r, g, b);
             }
             gTessColor(reinterpret_cast<void*>(tess), r, g, b, alpha);
             gTessVertex(reinterpret_cast<void*>(tess), bl.x, bl.y, bl.z);
@@ -1105,6 +1137,10 @@ void publish(const char* line, bool playing) {
     }
     gPlaying = playing ? 1 : 0;
     lockRelease(&gTextLock);
+}
+
+void setGlow(bool on) {
+    __atomic_store_n(&gGlow, on ? 1 : 0, __ATOMIC_RELAXED);
 }
 
 void setColor(int mode, unsigned rgb) {
