@@ -3,6 +3,17 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.11.1
+- **Import playlists by link.** Paste a public Spotify (playlist or album) or
+  Apple Music playlist link in the search box (or the Playlists tab) and press
+  Search. LeviTunes reads the song list, finds each song on YouTube Music in the
+  background (progress shows in the status line) and saves it as a new playlist.
+  Up to 100 songs per import; songs it could not match are named at the end.
+  Spotify and Apple change their pages now and then, so this may need a fix later.
+- **Copy a YouTube list.** Open a YouTube / YouTube Music playlist or album, tap
+  "..." on a song, and choose "Copy list to my playlists" for your own fixed copy.
+- Needs the helper files from this version.
+
 ## 1.10.2
 - **World Lyrics Glow** (Mod Menu, on by default): World lyrics get brighter side
   colours and a soft halo behind the blocks so they stay readable at night.

@@ -138,6 +138,10 @@ private:
     void refreshQueueView();
     bool requestRadio();
     void pollRadio();
+    bool isImportLink(const char* text) const;
+    void startImport(const char* link);
+    void pollImport();
+    void copyListToPlaylist();
     void setOnlineStatus(const char* text);
     // Synced lyrics view (tap the song title in the player strip).
     struct LyricLine {
@@ -372,6 +376,8 @@ private:
     OnlineItem mQueue[QueueCap]{};
     int mQueueCount{};
     unsigned mStartSerial{};
+    bool mImportActive{};
+    int mImportShown{-1};
     bool mRadioMode{};          // radio songs are the current context
     bool mRadioPending{};
     unsigned mRadioSerial{};

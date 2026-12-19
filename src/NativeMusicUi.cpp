@@ -63,7 +63,7 @@ static constexpr int ControlMenuItemBase = 7000;  // popup menu slot N
 enum MenuAction {
     MaFav = 1, MaChoose, MaArtist, MaRemoveFromList, MaOpen, MaSaveLive,
     MaRename, MaDelete, MaAddTo, MaNewPlaylist, MaMore, MaDownload,
-    MaDeleteDownload, MaPlayNext, MaAddQueue, MaViewQueue, MaRemoveQueue
+    MaDeleteDownload, MaPlayNext, MaAddQueue, MaViewQueue, MaRemoveQueue, MaCopyList
 };
 
 static long long monotonicMs() {
@@ -1186,6 +1186,124 @@ void NativeMusicUi::refreshQueueView() {
         mOnlineItems[mOnlineCount++] = mQueue[i];
     setOnlineStatus(mQueueCount ? "" : "The queue is empty");
     clampScroll();
+}
+
+bool NativeMusicUi::isImportLink(const char* text) const {
+    if (!text) return false;
+    return strstr(text, "open.spotify.com/") || strstr(text, "spotify.link/") ||
+           strstr(text, "music.apple.com/");
+}
+
+void NativeMusicUi::startImport(const char* link) {
+    if (mImportActive) {
+        setOnlineStatus("An import is already running...");
+        return;
+    }
+    if (!ytclient::hasImportSupport()) {
+        setOnlineStatus("Helper files are outdated: reinstall the .levipack");
+        toast("Helper files are outdated: reinstall the .levipack");
+        return;
+    }
+    if (!ytclient::importStart(link)) {
+        setOnlineStatus("Could not start the import");
+        return;
+    }
+    mImportActive = true;
+    mImportShown = -1;
+    setOnlineStatus("Importing: reading the playlist page...");
+}
+
+void NativeMusicUi::pollImport() {
+    if (!mImportActive) return;
+    const int st = ytclient::importState();
+    char info[240]{};
+    char* f[4] = {info, nullptr, nullptr, nullptr};
+    if (ytclient::importInfo(info, sizeof(info))) {
+        int n = 1;
+        for (char* p = info; *p && n < 4; ++p)
+            if (*p == '\t') { *p = 0; f[n++] = p + 1; }
+    }
+    auto num = [](const char* s) {
+        int v = 0;
+        for (; s && *s >= '0' && *s <= '9'; ++s) v = v * 10 + (*s - '0');
+        return v;
+    };
+    const int done = num(f[0]);
+    const int total = num(f[1]);
+    const char* name = f[2] ? f[2] : "";
+    const char* note = f[3] ? f[3] : "";
+    char text[112]{};
+    if (st == ytclient::Busy) {
+        if (total > 0 && done != mImportShown) {
+            mImportShown = done;
+            snprintf(text, sizeof(text), "Importing \"%s\": %d / %d songs matched...", name, done, total);
+            setOnlineStatus(text);
+        }
+        return;
+    }
+    mImportActive = false;
+    if (st != ytclient::Done) {
+        snprintf(text, sizeof(text), "Import failed: %s", note[0] ? note : "unknown error");
+        setOnlineStatus(text);
+        toast("Import failed");
+        return;
+    }
+    const int index = mStore.create(name[0] ? name : "Imported playlist", "");
+    if (index < 0) {
+        setOnlineStatus("Playlist limit reached: delete a playlist first");
+        toast("Playlist limit reached");
+        return;
+    }
+    const int count = ytclient::importCount();
+    int added = 0;
+    for (int i = 0; i < count; ++i) {
+        char line[560]{};
+        if (!ytclient::importItem(i, line, sizeof(line))) continue;
+        char* g[5] = {line, nullptr, nullptr, nullptr, nullptr};
+        int found = 1;
+        for (char* p = line; *p && found < 5; ++p)
+            if (*p == '\t') { *p = 0; g[found++] = p + 1; }
+        if (found < 2 || !g[0][0]) continue;
+        OnlineItem item{};
+        item.kind = OiSong;
+        copyString(item.id, sizeof(item.id), g[0]);
+        copyString(item.title, sizeof(item.title), g[1]);
+        if (found > 2) copyString(item.artist, sizeof(item.artist), g[2]);
+        item.seconds = found > 3 ? num(g[3]) : 0;
+        if (mStore.add(index, toStoreItem(item)) == 1) ++added;
+    }
+    const int missed = ytclient::importMissedCount();
+    openStoredList(index);
+    char names[80]{};
+    int used = 0;
+    for (int i = 0; i < missed && i < 3; ++i) {
+        char line[96]{};
+        if (!ytclient::importMissedItem(i, line, sizeof(line))) continue;
+        used += snprintf(names + used, sizeof(names) - used, "%s%s", used ? "; " : "", line);
+        if (used >= static_cast<int>(sizeof(names)) - 24) break;
+    }
+    if (missed > 0)
+        snprintf(text, sizeof(text), "Imported %d. Not found (%d): %s%s", added, missed, names,
+                 missed > 3 ? "..." : "");
+    else
+        snprintf(text, sizeof(text), "Imported all %d songs", added);
+    setOnlineStatus(text);
+    snprintf(text, sizeof(text), "Imported \"%s\": %d songs", name, added);
+    toast(text);
+}
+
+void NativeMusicUi::copyListToPlaylist() {
+    const int index = mStore.create(mListTitle[0] ? mListTitle : "Copied playlist", "");
+    if (index < 0) { toast("Playlist limit reached"); return; }
+    int added = 0;
+    for (int i = 0; i < mOnlineCount; ++i) {
+        const OnlineItem& it = mOnlineItems[i];
+        if (it.kind != OiSong && it.kind != OiLocal) continue;
+        if (mStore.add(index, toStoreItem(it)) == 1) ++added;
+    }
+    char msg[72]{};
+    snprintf(msg, sizeof(msg), "Copied %d songs to \"%s\"", added, mStore.at(index)->name);
+    toast(msg);
 }
 
 bool NativeMusicUi::requestRadio() {
@@ -2542,10 +2660,10 @@ void NativeMusicUi::renderUnlocked() {
         } else {
             const char* placeholder = "Search songs, artists";
             if (mOnline) {
-                if (mOnlineView == ViewPlaylists) placeholder = "Name, or paste playlist link";
+                if (mOnlineView == ViewPlaylists) placeholder = "Name, or paste a playlist link";
                 else if (mOnlineFilter == 1) placeholder = "Search albums";
                 else if (mOnlineFilter == 2) placeholder = "Search playlists or paste link";
-                else placeholder = "Search YouTube Music";
+                else placeholder = "Search, or paste a link";
             }
             addText(textX, rowY + 10 * s, bodyFont, placeholder, mutedC);
         }
@@ -3081,6 +3199,10 @@ void NativeMusicUi::submitOnlineSearch() {
         return;
     }
     if (!ensureOnlineReady()) return;
+    if (isImportLink(mSearchText)) {
+        startImport(mSearchText);
+        return;
+    }
     if ((mOnlineFilter != 0 || looksLikeLink(mSearchText)) &&
         !ytclient::hasListSupport()) {
         setOnlineStatus("Helper files are outdated: reinstall the .levipack");
@@ -3174,6 +3296,7 @@ void* NativeMusicUi::onlinePlayThreadMain(void*) {
 void NativeMusicUi::pollOnlineUnlocked() {
     bool changed = false;
     if (mRadioPending) { pollRadio(); changed = true; }
+    if (mImportActive) { pollImport(); changed = true; }
 
     const int threadState = __atomic_load_n(&mOnlineThreadState, __ATOMIC_ACQUIRE);
     if (threadState == 2 || threadState == 3) {
@@ -4039,6 +4162,10 @@ void NativeMusicUi::createPlaylistFromSearch() {
     copyString(text, sizeof(text), mSearchText);
     usize len = strlen(text);
     while (len > 0 && text[len - 1] == ' ') text[--len] = 0;
+    if (isImportLink(text)) {
+        startImport(text);
+        return;
+    }
     const bool isLink = looksLikeLink(text);
     const int index = mStore.create(isLink ? "YouTube playlist" : text,
                                     isLink ? text : "");
@@ -4143,6 +4270,8 @@ void NativeMusicUi::buildMenu() {
         if (mOnline && mOnlineView == ViewList && mListSource >= 0 &&
             !mStore.isLive(mListSource))
             add("Remove from this playlist", MaRemoveFromList, mMenuRow);
+        if (mOnline && mOnlineView == ViewList && mListSource == -1 && mOnlineCount > 1)
+            add("Copy list to my playlists", MaCopyList);
         if (mQueueCount > 0 && !(mOnlineView == ViewList && mListSource == -3)) {
             char label[44]{};
             snprintf(label, sizeof(label), "View queue (%d)", mQueueCount);
@@ -4187,6 +4316,10 @@ void NativeMusicUi::activateMenu(int slot) {
             toast("Queue is full");
         }
         closeMenu();
+        break;
+    case MaCopyList:
+        closeMenu();
+        copyListToPlaylist();
         break;
     case MaViewQueue:
         closeMenu();

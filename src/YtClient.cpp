@@ -18,7 +18,9 @@ jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
 jni::JMethodId gResultThumb{}, gThumbFetch{}, gThumbsFinished{}, gDownload{},
     gDlState{}, gDlProgress{}, gDlId{}, gDlError{}, gLyricsFile{}, gVersion{},
     gPrefetch{}, gGlassProto{}, gGlassRect{}, gRadioStart{}, gRadioState{},
-    gRadioCount{}, gRadioItem{};
+    gRadioCount{}, gRadioItem{}, gImportStart{}, gImportCancel{}, gImportState{},
+    gImportInfo{}, gImportCount{}, gImportItem{}, gImportMissedCount{},
+    gImportMissedItem{};
 bool gHasMedia{};   // helper can fetch covers and download songs
 bool gReady{};
 bool gHasLists{};   // helper knows albums / playlists (YtBridge.searchEx etc.)
@@ -236,6 +238,14 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     gRadioState = method("radioState", "()I");
     gRadioCount = method("radioCount", "()I");
     gRadioItem = method("radioItem", "(I)Ljava/lang/String;");
+    gImportStart = method("importStart", "(Ljava/lang/String;)V");
+    gImportCancel = method("importCancel", "()V");
+    gImportState = method("importState", "()I");
+    gImportInfo = method("importInfo", "()Ljava/lang/String;");
+    gImportCount = method("importCount", "()I");
+    gImportItem = method("importItem", "(I)Ljava/lang/String;");
+    gImportMissedCount = method("importMissedCount", "()I");
+    gImportMissedItem = method("importMissedItem", "(I)Ljava/lang/String;");
     gHasMedia = gResultThumb && gThumbFetch && gThumbsFinished && gDownload &&
                 gDlState && gDlProgress && gDlId && gDlError && gLyricsFile;
     gSearchState = method("searchState", "()I");
@@ -608,6 +618,82 @@ bool radioItem(int index, char* line, usize capacity) {
     jni::JValue arg{};
     arg.i = index;
     return callString(env, gRadioItem, &arg, line, capacity);
+}
+
+// ---- playlist import (helper 1.11.1+) -------------------------------------
+bool hasImportSupport() {
+    return gReady && gImportStart && gImportCancel && gImportState && gImportInfo &&
+           gImportCount && gImportItem && gImportMissedCount && gImportMissedItem;
+}
+
+bool importStart(const char* link) {
+    if (!hasImportSupport() || !link || !link[0]) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JString text = jni::newStringUtf(env, link);
+    jni::JValue arg{};
+    arg.l = text;
+    jni::callStaticVoidMethodA(env, gBridge, gImportStart, &arg);
+    if (text) jni::deleteLocalRef(env, text);
+    return !jni::checkAndClearException(env, "YtBridge.importStart");
+}
+
+void importCancel() {
+    if (!hasImportSupport()) return;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return;
+    jni::callStaticVoidMethodA(env, gBridge, gImportCancel, nullptr);
+    jni::checkAndClearException(env, "YtBridge.importCancel");
+}
+
+int importState() {
+    if (!hasImportSupport()) return Idle;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env ? callInt(env, gImportState, nullptr) : Idle;
+}
+
+int importCount() {
+    if (!hasImportSupport()) return 0;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env ? callInt(env, gImportCount, nullptr) : 0;
+}
+
+int importMissedCount() {
+    if (!hasImportSupport()) return 0;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env ? callInt(env, gImportMissedCount, nullptr) : 0;
+}
+
+bool importInfo(char* line, usize capacity) {
+    if (!hasImportSupport() || !line || capacity == 0) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    return env && callString(env, gImportInfo, nullptr, line, capacity);
+}
+
+bool importItem(int index, char* line, usize capacity) {
+    if (!hasImportSupport() || !line || capacity == 0) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JValue arg{};
+    arg.i = index;
+    return callString(env, gImportItem, &arg, line, capacity);
+}
+
+bool importMissedItem(int index, char* line, usize capacity) {
+    if (!hasImportSupport() || !line || capacity == 0) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JValue arg{};
+    arg.i = index;
+    return callString(env, gImportMissedItem, &arg, line, capacity);
 }
 
 } // namespace ytclient

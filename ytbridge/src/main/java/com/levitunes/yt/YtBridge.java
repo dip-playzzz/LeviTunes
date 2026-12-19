@@ -108,7 +108,7 @@ public final class YtBridge {
         }
     }
 
-    public static String version() { return "1.10.2"; }
+    public static String version() { return "1.11.1"; }
 
     // ---- search -----------------------------------------------------------
 
@@ -305,6 +305,370 @@ public final class YtBridge {
         if (!s.isEmpty() && s.indexOf(' ') < 0 && s.indexOf('/') < 0)
             return "https://www.youtube.com/playlist?list=" + s;
         return s;
+    }
+
+    // ---- playlist import (Spotify / Apple Music public links) ----------------
+    // Reads the song names from the public page, then finds each one on YouTube
+    // Music. Runs on its own thread so normal searches keep working.
+    private static final int IMPORT_CAP = 100;
+    private static volatile int importState = IDLE;
+    private static volatile int importGen;
+    private static volatile int importDone, importTotal;
+    private static volatile String importName = "";
+    private static volatile String importNote = "";
+    private static volatile List<Item> importFound = Collections.emptyList();
+    private static volatile List<String> importMissed = Collections.emptyList();
+
+    public static void importStart(final String link) {
+        final int gen = ++importGen;
+        importState = BUSY;
+        importDone = 0;
+        importTotal = 0;
+        importName = "";
+        importNote = "";
+        importFound = Collections.emptyList();
+        importMissed = Collections.emptyList();
+        Thread t = new Thread(() -> runImport(gen, link == null ? "" : link.trim()), "LeviTunes-import");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public static void importCancel() { ++importGen; importState = IDLE; }
+    public static int importState() { return importState; }
+    public static int importCount() { return importFound.size(); }
+    public static int importMissedCount() { return importMissed.size(); }
+
+    /** "done TAB total TAB name TAB note" (note = why it failed, when it did). */
+    public static String importInfo() {
+        return importDone + "\t" + importTotal + "\t" + importName.replace('\t', ' ')
+                + "\t" + importNote.replace('\t', ' ');
+    }
+
+    public static String importItem(int i) {
+        List<Item> list = importFound;
+        if (i < 0 || i >= list.size()) return "";
+        Item it = list.get(i);
+        return it.id + "\t" + it.title.replace('\t', ' ') + "\t" + it.artist.replace('\t', ' ')
+                + "\t" + it.seconds + "\t" + it.thumb;
+    }
+
+    public static String importMissedItem(int i) {
+        List<String> list = importMissed;
+        return i < 0 || i >= list.size() ? "" : list.get(i);
+    }
+
+    private static void runImport(int gen, String link) {
+        try {
+            ensureInit();
+            List<String[]> tracks = new ArrayList<>();   // title, artist, seconds
+            String lower = link.toLowerCase(Locale.ROOT);
+            String name;
+            if (lower.contains("spotify.")) {
+                name = readSpotify(link, tracks);
+            } else if (lower.contains("music.apple.com")) {
+                name = readApple(link, tracks);
+            } else {
+                throw new IOException("Not a Spotify or Apple Music link");
+            }
+            if (gen != importGen) return;
+            if (tracks.isEmpty())
+                throw new IOException("No songs found on that page (private, or the page changed)");
+            if (tracks.size() > IMPORT_CAP) tracks = new ArrayList<>(tracks.subList(0, IMPORT_CAP));
+            importName = clean(name, 60);
+            importTotal = tracks.size();
+            List<Item> found = new ArrayList<>();
+            List<String> missed = new ArrayList<>();
+            for (String[] tr : tracks) {
+                if (gen != importGen) return;
+                Item match = null;
+                try {
+                    match = matchTrack(tr[0], tr[1], parseIntSafe(tr[2]));
+                } catch (Throwable ignored) { }
+                if (match != null) found.add(match);
+                else missed.add(clean(tr[1].isEmpty() ? tr[0] : tr[0] + " - " + tr[1], 70));
+                importDone = importDone + 1;
+            }
+            if (gen != importGen) return;
+            importFound = found;
+            importMissed = missed;
+            importState = found.isEmpty() ? ERROR : DONE;
+            if (found.isEmpty()) importNote = "No song could be matched";
+        } catch (Throwable t) {
+            if (gen != importGen) return;
+            importNote = describe(t);
+            importState = ERROR;
+        }
+    }
+
+    private static int parseIntSafe(String s) {
+        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return 0; }
+    }
+
+    private static String norm(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = Character.toLowerCase(s.charAt(i));
+            if (Character.isLetterOrDigit(c)) sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static boolean hasWord(String hay, String word) {
+        return hay.toLowerCase(Locale.ROOT).contains(word);
+    }
+
+    private static Item matchTrack(String title, String artist, int seconds) throws Exception {
+        String query = (title + " " + artist).trim();
+        List<Item> found = runSearch(query, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS, KIND_SONG);
+        String nt = norm(title);
+        String firstArtist = artist;
+        int comma = firstArtist.indexOf(',');
+        if (comma > 0) firstArtist = firstArtist.substring(0, comma);
+        String na = norm(firstArtist);
+        String[] bad = {"slowed", "sped up", "speed up", "reverb", "remix", "live", "cover",
+                        "karaoke", "instrumental", "nightcore", "8d", "lofi", "mashup"};
+        Item best = null;
+        int bestScore = -100;
+        int rank = 0;
+        for (Item it : found) {
+            int score = 0;
+            String ct = norm(it.title);
+            String ca = norm(it.artist);
+            if (!nt.isEmpty() && (ct.contains(nt) || nt.contains(ct))) score += 3;
+            if (!na.isEmpty() && (ca.contains(na) || ct.contains(na))) score += 2;
+            if (seconds > 0 && it.seconds > 0) {
+                int diff = Math.abs(seconds - it.seconds);
+                if (diff <= 4) score += 2;
+                else if (diff <= 12) score += 1;
+                else if (diff > 40) score -= 2;
+            }
+            for (String w : bad)
+                if (hasWord(it.title, w) && !hasWord(title, w)) { score -= 3; break; }
+            score -= rank;   // earlier results are slightly preferred
+            ++rank;
+            if (score > bestScore) { bestScore = score; best = it; }
+            if (rank >= 6) break;
+        }
+        return bestScore >= 2 ? best : null;
+    }
+
+    private static String fetchPage(String url, StringBuilder finalUrl) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(20000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", USER_AGENT);
+            c.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            int code = c.getResponseCode();
+            if (finalUrl != null) finalUrl.append(c.getURL().toString());
+            if (code != 200) throw new IOException("Page answered " + code);
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[16384];
+                int n;
+                while ((n = in.read(chunk)) > 0 && buf.size() < 8_000_000) buf.write(chunk, 0, n);
+                return new String(buf.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    /** Value of a JSON string field inside one object text, unescaped; "" if absent. */
+    private static String objString(String obj, String key) {
+        String needle = "\"" + key + "\"";
+        int k = obj.indexOf(needle);
+        while (k >= 0) {
+            int i = k + needle.length();
+            while (i < obj.length() && (obj.charAt(i) == ' ' || obj.charAt(i) == ':')) i++;
+            if (i < obj.length() && obj.charAt(i) == '"') return readJsonString(obj, i + 1);
+            k = obj.indexOf(needle, k + needle.length());
+        }
+        return "";
+    }
+
+    private static long objNumber(String obj, String key) {
+        String needle = "\"" + key + "\"";
+        int k = obj.indexOf(needle);
+        if (k < 0) return 0;
+        int i = k + needle.length();
+        while (i < obj.length() && (obj.charAt(i) == ' ' || obj.charAt(i) == ':')) i++;
+        long v = 0;
+        boolean any = false;
+        while (i < obj.length() && obj.charAt(i) >= '0' && obj.charAt(i) <= '9') {
+            v = v * 10 + (obj.charAt(i) - '0');
+            any = true;
+            i++;
+        }
+        return any ? v : 0;
+    }
+
+    private static String readJsonString(String s, int i) {
+        StringBuilder sb = new StringBuilder();
+        for (; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"') break;
+            if (c == '\\' && i + 1 < s.length()) {
+                char n = s.charAt(++i);
+                if (n == 'u' && i + 4 < s.length()) {
+                    try { sb.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16)); } catch (Exception e) { }
+                    i += 4;
+                } else if (n == 'n' || n == 't' || n == 'r') {
+                    sb.append(' ');
+                } else {
+                    sb.append(n);
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** The {...} object that contains position pos (balanced braces), or "". */
+    private static String enclosingObject(String s, int pos) {
+        int start = s.lastIndexOf('{', pos);
+        int tries = 0;
+        while (start >= 0 && tries++ < 6) {
+            int end = matchBrace(s, start);
+            if (end > pos) return s.substring(start, end + 1);
+            start = s.lastIndexOf('{', start - 1);
+        }
+        return "";
+    }
+
+    private static int matchBrace(String s, int start) {
+        int depth = 0;
+        boolean inStr = false;
+        int limit = Math.min(s.length(), start + 6000);
+        for (int i = start; i < limit; i++) {
+            char c = s.charAt(i);
+            if (inStr) {
+                if (c == '\\') i++;
+                else if (c == '"') inStr = false;
+            } else if (c == '"') {
+                inStr = true;
+            } else if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                if (--depth == 0) return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String metaContent(String html, String property) {
+        int k = html.indexOf("property=\"" + property + "\"");
+        if (k < 0) return "";
+        int a = html.lastIndexOf('<', k);
+        int b = html.indexOf('>', k);
+        if (a < 0 || b < 0) return "";
+        String tag = html.substring(a, b);
+        int c = tag.indexOf("content=\"");
+        if (c < 0) return "";
+        int e = tag.indexOf('"', c + 9);
+        if (e < 0) return "";
+        return tag.substring(c + 9, e).replace("&amp;", "&").replace("&#x27;", "'")
+                .replace("&quot;", "\"").replace("&#39;", "'");
+    }
+
+    private static String readSpotify(String link, List<String[]> out) throws IOException {
+        String url = link;
+        if (!url.contains("open.spotify.com")) {
+            StringBuilder fin = new StringBuilder();
+            fetchPage(url, fin);               // short link: follow redirects
+            url = fin.toString();
+        }
+        String kind = url.contains("/album/") ? "album" : "playlist";
+        int k = url.indexOf("/" + kind + "/");
+        if (k < 0) throw new IOException("Only Spotify playlist and album links work");
+        int s = k + kind.length() + 2;
+        int e = s;
+        while (e < url.length() && Character.isLetterOrDigit(url.charAt(e))) e++;
+        String id = url.substring(s, e);
+        if (id.isEmpty()) throw new IOException("Could not read the Spotify link");
+        String html = fetchPage("https://open.spotify.com/embed/" + kind + "/" + id, null);
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        int from = 0;
+        while (out.size() < IMPORT_CAP) {
+            int p = html.indexOf("spotify:track:", from);
+            if (p < 0) break;
+            from = p + 14;
+            String obj = enclosingObject(html, p);
+            if (obj.isEmpty()) continue;
+            String uri = obj.substring(Math.max(0, obj.indexOf("spotify:track:")));
+            int q = uri.indexOf('"');
+            if (q > 0) uri = uri.substring(0, q);
+            if (!seen.add(uri)) continue;
+            String title = objString(obj, "title");
+            if (title.isEmpty()) title = objString(obj, "name");
+            String artist = objString(obj, "subtitle");
+            if (title.isEmpty()) continue;
+            long ms = objNumber(obj, "duration");
+            if (ms <= 0) ms = objNumber(obj, "duration_ms");
+            out.add(new String[]{title, artist.replace('\u00a0', ' '), String.valueOf(ms > 1000 ? ms / 1000 : ms)});
+        }
+        String name = metaContent(html, "og:title");
+        if (name.isEmpty()) name = objString(html, "name");
+        return name.isEmpty() ? "Spotify import" : name;
+    }
+
+    private static int isoSeconds(String d) {
+        // PT3M25S
+        if (d == null || !d.startsWith("PT")) return 0;
+        int total = 0, num = 0;
+        for (int i = 2; i < d.length(); i++) {
+            char c = d.charAt(i);
+            if (c >= '0' && c <= '9') num = num * 10 + (c - '0');
+            else { if (c == 'H') total += num * 3600; else if (c == 'M') total += num * 60; else if (c == 'S') total += num; num = 0; }
+        }
+        return total;
+    }
+
+    private static String readApple(String link, List<String[]> out) throws IOException {
+        String html = fetchPage(link, null);
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        // 1) schema.org data: MusicRecording entries.
+        int from = 0;
+        while (out.size() < IMPORT_CAP) {
+            int p = html.indexOf("\"MusicRecording\"", from);
+            if (p < 0) break;
+            from = p + 16;
+            String obj = enclosingObject(html, p);
+            if (obj.isEmpty()) continue;
+            String title = objString(obj, "name");
+            if (title.isEmpty()) continue;
+            String artist = "";
+            int by = obj.indexOf("\"byArtist\"");
+            if (by >= 0) artist = objString(obj.substring(by), "name");
+            if (!seen.add(title + "|" + artist)) continue;
+            out.add(new String[]{title, artist, String.valueOf(isoSeconds(objString(obj, "duration")))});
+        }
+        // 2) fallback: the page's own data (objects that hold a title and artistName).
+        if (out.isEmpty()) {
+            from = 0;
+            while (out.size() < IMPORT_CAP) {
+                int p = html.indexOf("\"artistName\"", from);
+                if (p < 0) break;
+                from = p + 12;
+                String obj = enclosingObject(html, p);
+                if (obj.isEmpty()) continue;
+                String title = objString(obj, "title");
+                String artist = objString(obj, "artistName");
+                if (title.isEmpty() || artist.isEmpty()) continue;
+                if (!seen.add(title + "|" + artist)) continue;
+                long ms = objNumber(obj, "duration");
+                out.add(new String[]{title, artist, String.valueOf(ms > 1000 ? ms / 1000 : 0)});
+            }
+        }
+        String name = metaContent(html, "og:title");
+        for (String cut : new String[]{" - Playlist by", " - Album by", " on Apple Music", " by "}) {
+            int c = name.indexOf(cut);
+            if (c > 0) { name = name.substring(0, c); break; }
+        }
+        return name.isEmpty() ? "Apple Music import" : name;
     }
 
     // ---- radio (songs like the one playing) --------------------------------

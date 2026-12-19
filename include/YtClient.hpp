@@ -7,7 +7,7 @@
 // callers poll().
 namespace ytclient {
 
-constexpr const char* ModVersion = "1.10.2";
+constexpr const char* ModVersion = "1.11.1";
 
 constexpr int MaxResults = 200;   // searches return 20; playlists up to 200
 
@@ -95,6 +95,19 @@ bool radioStart(const char* videoId);
 int radioState();   // State
 int radioCount();
 bool radioItem(int index, char* line, usize capacity);
+
+// Playlist import from a public Spotify / Apple Music link. The helper reads the
+// page and matches every song on YouTube Music in the background (cap 100).
+// importInfo() fills "done<TAB>total<TAB>name<TAB>error note".
+bool hasImportSupport();
+bool importStart(const char* link);
+void importCancel();
+int importState();   // State
+int importCount();
+int importMissedCount();
+bool importInfo(char* line, usize capacity);
+bool importItem(int index, char* line, usize capacity);       // like radioItem
+bool importMissedItem(int index, char* line, usize capacity); // "Title - Artist"
 bool glassRect(float x, float y, float w, float h, float radius, int viewW,
                int viewH, bool visible);
 
