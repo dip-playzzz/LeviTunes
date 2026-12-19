@@ -7,7 +7,7 @@
 // callers poll().
 namespace ytclient {
 
-constexpr const char* ModVersion = "1.9.0";
+constexpr const char* ModVersion = "1.9.1";
 
 constexpr int MaxResults = 200;   // searches return 20; playlists up to 200
 
@@ -84,7 +84,10 @@ DownloadStatus downloadPoll();
 // Loads synced lyrics from a saved .lrc file instead of the network.
 bool lyricsFromFile(const char* path);
 
-// Prototype (1.9.0): real-glass overlay test panel on/off.
+// Real glass (UI Style 2): master switch, and the native panel's rectangle in
+// the mod's pixel space (the helper blurs the game picture behind it).
 bool glassProto(bool on);
+bool glassRect(float x, float y, float w, float h, float radius, int viewW,
+               int viewH, bool visible);
 
 } // namespace ytclient

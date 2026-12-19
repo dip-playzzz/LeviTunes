@@ -730,6 +730,23 @@ bool NativeMusicUi::hit(float px, float py, float x, float y,
     return px >= x && py >= y && px <= x + w && py <= y + h;
 }
 
+// Tells the helper where the panel is so it can blur the game picture behind it.
+// Sends only when something changed (about 4 times a second at most while dragging).
+void NativeMusicUi::syncGlass(bool visible, float x, float y, float w, float h,
+                              float radius) {
+    if (!mProtoShown || !ytclient::isReady()) return;
+    const int cur[4] = {static_cast<int>(x + 0.5f), static_cast<int>(y + 0.5f),
+                        static_cast<int>(w + 0.5f), static_cast<int>(h + 0.5f)};
+    const bool same = cur[0] == mGlassSent[0] && cur[1] == mGlassSent[1] &&
+                      cur[2] == mGlassSent[2] && cur[3] == mGlassSent[3];
+    if (visible == mGlassVisible && (!visible || same)) return;
+    ytclient::glassRect(x, y, w, h, radius, mViewportWidth, mViewportHeight, visible);
+    mGlassVisible = visible;
+    if (visible) {
+        for (int i = 0; i < 4; ++i) mGlassSent[i] = cur[i];
+    }
+}
+
 void NativeMusicUi::calculateLayout(float& x, float& y, float& w, float& h,
                                     float& scale) {
     const float screenW = static_cast<float>(mViewportWidth);
@@ -2195,13 +2212,24 @@ void NativeMusicUi::renderUnlocked() {
     mCommandCount = 0;
     mCoverBudget = 2;
     mEnsureBudget = 1;
+    {   // UI Style 2 = Glass + a real blur behind the panel (Android view in the helper).
+        const bool wantReal = mConfig->config().uiStyle == 2;
+        if (wantReal != mProtoShown && ytclient::isReady()) {
+            ytclient::glassProto(wantReal);
+            mProtoShown = wantReal;
+            mGlassVisible = false;
+            mGlassSent[0] = mGlassSent[1] = mGlassSent[2] = mGlassSent[3] = -1;
+        }
+    }
     if (!mOpen) {
+        syncGlass(false, 0, 0, 0, 0, 0);
         mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands, 0);
         mVisible = 0;
         return;
     }
     if (!mPanelShown) {
         // Panel hidden: draw only the floating button (if enabled).
+        syncGlass(false, 0, 0, 0, 0, 0);
         drawLyricsOverlay();
         drawFloatingButton();
         drawScreenToast();
@@ -2228,13 +2256,7 @@ void NativeMusicUi::renderUnlocked() {
     // --- palette (LeviVC-style soft dark surfaces, mint accent) -----------
     const bool dark = useDarkTheme();
     mGlass = mConfig->config().uiStyle >= 1;
-    {   // Style 2 = Glass + the real-glass prototype overlay (Android view with blur).
-        const bool wantProto = mConfig->config().uiStyle == 2;
-        if (wantProto != mProtoShown && ytclient::isReady()) {
-            ytclient::glassProto(wantProto);
-            mProtoShown = wantProto;
-        }
-    }
+    mRealGlass = mConfig->config().uiStyle == 2;
     // Glass keeps the small grey text brighter so it reads on a see-through card.
     const u32 textC     = mGlass ? (dark ? 0xFFFFFFFFu : 0xFF12151Bu)
                                  : (dark ? 0xFFF2F4F8u : 0xFF1B1E25u);
@@ -2251,7 +2273,8 @@ void NativeMusicUi::renderUnlocked() {
     const u32 edgeDark  = dark ? 0x99050709u : 0x33000000u;
     const u32 edgeLight = dark ? 0x12FFFFFFu : 0xAAFFFFFFu;
     // Glass style: translucent veils instead of solid surfaces.
-    const u32 cardC     = mGlass ? (dark ? 0xD00C0F15u : 0xC8EEF2F8u)
+    const u32 cardC     = mRealGlass ? (dark ? 0x8C080B12u : 0xA0EEF2F8u)
+                        : mGlass ? (dark ? 0xD00C0F15u : 0xC8EEF2F8u)
                                  : (dark ? 0xFA1B1E25u : 0xFAE9ECF2u);
     const u32 raisedC   = mGlass ? (dark ? 0x26FFFFFFu : 0x80FFFFFFu)
                                  : (dark ? 0xFF21252Du : 0xFFF3F5F9u);
@@ -2275,6 +2298,8 @@ void NativeMusicUi::renderUnlocked() {
                            strncmp(mSnapshot.path, "yt:", 3) == 0;
     const bool onlineLoading = mOnlinePendingActive ||
         __atomic_load_n(&mOnlineThreadState, __ATOMIC_ACQUIRE) == 1;
+
+    syncGlass(mRealGlass, panelX, panelY, panelW, panelH, 22 * s);
 
     // --- card -------------------------------------------------------------
     if (mGlass) {

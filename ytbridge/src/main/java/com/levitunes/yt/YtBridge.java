@@ -86,7 +86,7 @@ public final class YtBridge {
     private YtBridge() {}
 
     public static boolean ping() { return true; }
-    /** 1.9.0 prototype: real-glass overlay on/off. No-op if GlassProto is not in this dex. */
+    /** Real-glass overlay on/off. No-op if GlassProto is not in this dex. */
     public static void glassProto(boolean on) {
         try {
             Class<?> c = Class.forName("com.levitunes.yt.GlassProto");
@@ -96,7 +96,19 @@ public final class YtBridge {
         }
     }
 
-    public static String version() { return "1.9.0"; }
+    /** Real-glass panel position (mod pixel space). No-op without GlassProto. */
+    public static void glassRect(float x, float y, float w, float h, float radius,
+                                 int viewW, int viewH, boolean show) {
+        try {
+            Class<?> c = Class.forName("com.levitunes.yt.GlassProto");
+            c.getMethod("rect", float.class, float.class, float.class, float.class,
+                        float.class, int.class, int.class, boolean.class)
+                .invoke(null, x, y, w, h, radius, viewW, viewH, show);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static String version() { return "1.9.1"; }
 
     // ---- search -----------------------------------------------------------
 

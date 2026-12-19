@@ -17,7 +17,7 @@ jni::JMethodId gSearch{}, gSearchState{}, gResultCount{}, gResultTitle{},
 // Covers, downloads and offline lyrics (helper 1.4.5 and newer).
 jni::JMethodId gResultThumb{}, gThumbFetch{}, gThumbsFinished{}, gDownload{},
     gDlState{}, gDlProgress{}, gDlId{}, gDlError{}, gLyricsFile{}, gVersion{},
-    gPrefetch{}, gGlassProto{};
+    gPrefetch{}, gGlassProto{}, gGlassRect{};
 bool gHasMedia{};   // helper can fetch covers and download songs
 bool gReady{};
 bool gHasLists{};   // helper knows albums / playlists (YtBridge.searchEx etc.)
@@ -230,6 +230,7 @@ bool init(const char* modRoot, char* why, usize whyCapacity) {
     gVersion = method("version", "()Ljava/lang/String;");
     gPrefetch = method("prefetch", "(Ljava/lang/String;)V");
     gGlassProto = method("glassProto", "(Z)V");
+    gGlassRect = method("glassRect", "(FFFFFIIZ)V");
     gHasMedia = gResultThumb && gThumbFetch && gThumbsFinished && gDownload &&
                 gDlState && gDlProgress && gDlId && gDlError && gLyricsFile;
     gSearchState = method("searchState", "()I");
@@ -534,7 +535,7 @@ bool lyricsFromFile(const char* path) {
     return !jni::checkAndClearException(env, "YtBridge.lyricsFile");
 }
 
-// 1.9.0 prototype: shows or hides the real-glass test panel (helper 1.9.0+).
+// Real glass: master switch (helper 1.9.0+).
 bool glassProto(bool on) {
     if (!gReady || !gGlassProto) return false;
     jni::EnvScope scope(jni::javaVm());
@@ -544,6 +545,20 @@ bool glassProto(bool on) {
     arg.z = on ? 1 : 0;
     jni::callStaticVoidMethodA(env, gBridge, gGlassProto, &arg);
     return !jni::checkAndClearException(env, "YtBridge.glassProto");
+}
+
+// Real glass: where the native panel is (helper 1.9.1+).
+bool glassRect(float x, float y, float w, float h, float radius, int viewW,
+               int viewH, bool visible) {
+    if (!gReady || !gGlassRect) return false;
+    jni::EnvScope scope(jni::javaVm());
+    jni::Env* env = scope.get();
+    if (!env) return false;
+    jni::JValue args[8]{};
+    args[0].f = x; args[1].f = y; args[2].f = w; args[3].f = h; args[4].f = radius;
+    args[5].i = viewW; args[6].i = viewH; args[7].z = visible ? 1 : 0;
+    jni::callStaticVoidMethodA(env, gBridge, gGlassRect, args);
+    return !jni::checkAndClearException(env, "YtBridge.glassRect");
 }
 
 } // namespace ytclient

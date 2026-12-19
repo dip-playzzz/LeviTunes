@@ -378,7 +378,12 @@ private:
     bool mShowLyrics{};
     long long mInitMs{};       // when initialize() finished (launch detection)
     bool mLaunchToggleSeen{};  // first "module enabled" event already handled
-    bool mProtoShown{};        // real-glass prototype overlay currently on
+    bool mProtoShown{};        // real-glass overlay currently on
+    bool mRealGlass{};         // UI Style = Real glass (set each frame)
+    bool mGlassVisible{};      // last visibility sent to the helper
+    int mGlassSent[4]{};       // last rectangle sent (rounded px)
+    long long mGlassSentMs{};
+    void syncGlass(bool visible, float x, float y, float w, float h, float radius);
     bool mGlass{};             // UI Style = Glass (set each frame in renderUnlocked)
     bool mShowChangelog{};     // the lyrics area shows "What's new" instead
     bool mChangelogPending{};

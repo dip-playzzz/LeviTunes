@@ -3,6 +3,13 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.9.1
+- **Real glass (test) now sits behind the player panel.** UI Style > "Real glass
+  (test)" blurs the game picture right behind the panel (an Android view from the
+  online helper, placed under the launcher's overlay, so touches still go to the
+  panel). The panel card is more see-through in this mode. If it cannot work, a
+  short reason shows in the glass. Classic and Glass are unchanged.
+
 ## 1.9.0
 - **Prototype (test only):** Mod Menu > UI Style > "Real glass (test)" shows a
   small panel at the top of the screen with a real blur of the game picture
