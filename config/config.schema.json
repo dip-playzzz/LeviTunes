@@ -122,10 +122,10 @@
       "default": "#52E3A4"
     },
     "ui_style": {
-      "description": "Panel look: 0 = Classic, 1 = Glass (translucent liquid-glass style), 2 = Blur (real glass: Glass plus the blurred game behind the panel), 3 = Dex UI (Android views, experiment).",
+      "description": "Panel look: 0 = Classic, 1 = Glass (translucent liquid-glass style), 2 = Blur (real glass: Glass plus the blurred game behind the panel), The panel is drawn with Android views (Dex UI); if that part cannot load, the older native panel is used with the same style.",
       "type": "integer",
       "minimum": 0,
-      "maximum": 3,
+      "maximum": 2,
       "default": 0
     },
     "ui_lyrics_x": {

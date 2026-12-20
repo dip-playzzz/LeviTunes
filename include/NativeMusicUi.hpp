@@ -390,7 +390,6 @@ private:
     bool mDexForce{};
     long long mDexLastMs{};
     int mToastSeq{};
-    int mDexLook{};            // 0 Classic, 1 Glass, 2 Blur (reported by the dex UI)
     bool mImportActive{};
     int mImportShown{-1};
     bool mRadioMode{};          // radio songs are the current context

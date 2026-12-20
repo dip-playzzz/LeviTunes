@@ -108,7 +108,7 @@ public final class YtBridge {
         }
     }
 
-    public static String version() { return "1.11.6"; }
+    public static String version() { return "1.11.7"; }
 
     // ---- search -----------------------------------------------------------
 

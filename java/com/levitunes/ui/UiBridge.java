@@ -88,7 +88,7 @@ public final class UiBridge {
     private static Icon clearIcon;
     private static TextView subtitleView, pillText, sourceText, actionText;
     private static Icon pillDot, srcDot, playIcon, shufIcon, loopIcon, radioIcon, speakerIcon;
-    private static TextView titleView, artistView, saveBtn, lyrBtn, radioBtn, curTime, durTime, lookBtn;
+    private static TextView titleView, artistView, saveBtn, lyrBtn, radioBtn, curTime, durTime, searchLabel;
     private static CoverView nowCover;
     private static Slim seekBar, volumeBar;
     private static ListView listView;
@@ -128,10 +128,6 @@ public final class UiBridge {
     public static void install(Application application) {
         app = application;
         main = new Handler(Looper.getMainLooper());
-        try {
-            look = app.getSharedPreferences("levitunes_dexui", 0).getInt("look", 0);
-            if (look < 0 || look > 2) look = 0;
-        } catch (Throwable ignored) { look = 0; }
     }
 
     public static void show() {
@@ -182,10 +178,11 @@ public final class UiBridge {
         return Color.argb(Color.alpha(c), r, g, b);
     }
 
-    private static int cardFill() { return look == 0 ? 0xFF13161C : (look == 1 ? 0xB8141820 : 0x80101419); }
-    private static int sunkFill() { return look == 0 ? 0xFF0C0E12 : (look == 1 ? 0x59000000 : 0x4A000000); }
-    private static int stripFill() { return look == 0 ? 0xFF181C23 : (look == 1 ? 0x30FFFFFF : 0x28FFFFFF); }
-    private static int buttonBase() { return look == 0 ? 0xFF262C36 : (look == 1 ? 0x42FFFFFF : 0x3AFFFFFF); }
+    private static int cardFill() { return look == 0 ? 0xFF1B1E23 : (look == 1 ? 0xA6222529 : 0x8C1B1E22); }
+    private static int sunkFill() { return look == 0 ? 0xFF14161A : (look == 1 ? 0x59000000 : 0x4D000000); }
+    private static int stripFill() { return look == 0 ? 0xFF23272D : (look == 1 ? 0x30FFFFFF : 0x2AFFFFFF); }
+    private static int fieldFill() { return look == 0 ? 0xFF2A2E35 : (look == 1 ? 0x2EFFFFFF : 0x2AFFFFFF); }
+    private static int buttonBase() { return look == 0 ? 0xFF2C3139 : (look == 1 ? 0x40FFFFFF : 0x38FFFFFF); }
 
     // ---- drawables ----------------------------------------------------------
 
@@ -212,12 +209,12 @@ public final class UiBridge {
             if (shaderAccent != accent) {
                 shaderAccent = accent;
                 rimShader = new LinearGradient(0, 0, w, h,
-                        new int[] {withAlpha(accent, 0xE0), withAlpha(accent, 0x40),
-                                   withAlpha(accent, 0x28), withAlpha(accent, 0xB0)},
+                        new int[] {withAlpha(accent, 0xFF), withAlpha(accent, 0x70),
+                                   withAlpha(accent, 0x50), withAlpha(accent, 0xE0)},
                         new float[] {0f, 0.35f, 0.65f, 1f}, Shader.TileMode.CLAMP);
                 glowShader = new LinearGradient(0, 0, w, h,
-                        new int[] {withAlpha(accent, 0x50), withAlpha(accent, 0x00),
-                                   withAlpha(accent, 0x00), withAlpha(accent, 0x38)},
+                        new int[] {withAlpha(accent, 0x6A), withAlpha(accent, 0x00),
+                                   withAlpha(accent, 0x00), withAlpha(accent, 0x50)},
                         new float[] {0f, 0.4f, 0.6f, 1f}, Shader.TileMode.CLAMP);
             }
             float sw = Math.max(1f, d(1.2f));
@@ -257,10 +254,10 @@ public final class UiBridge {
             float sw = Math.max(1f, d(1f));
             RectF r = new RectF(b.left + sw / 2, b.top + sw / 2, b.right - sw / 2, b.bottom - sw / 2);
             fill.setColor(kind == 0 ? sunkFill() : (kind == 1 ? stripFill()
-                    : (look == 0 ? 0xFF1A1E26 : 0xE61A1E26)));
+                    : (kind == 3 ? fieldFill() : (look == 0 ? 0xFF1F232A : 0xE61F232A))));
             c.drawRoundRect(r, radius, radius, fill);
             line.setStrokeWidth(sw);
-            line.setColor(kind == 0 ? 0x1AFFFFFF : withAlpha(accent, 0x40));
+            line.setColor(kind == 0 || kind == 3 ? 0x1AFFFFFF : withAlpha(accent, 0x40));
             c.drawRoundRect(r, radius, radius, line);
         }
 
@@ -382,7 +379,7 @@ public final class UiBridge {
     // ---- glyphs -------------------------------------------------------------
     static final int SHUF = 0, PREV = 1, PLAY = 2, PAUSE = 3, NEXT = 4, LOOP = 5, LOOP1 = 6,
             RADIO = 7, DOTS = 8, SEARCH = 9, CLEAR = 10, SPEAKER = 11, MUTE = 12, CLOSE = 13,
-            ARROW = 14, EQ = 15, NOTE = 16, DOT = 17;
+            ARROW = 14, EQ = 15, NOTE = 16, DOT = 17, BARS = 18, TRI = 19;
 
     private static void glyph(Canvas c, int kind, float cx, float cy, float size, int color,
                               Paint fill, Paint stroke, float phase) {
@@ -512,6 +509,17 @@ public final class UiBridge {
                 p.close();
                 c.drawPath(p, fill);
                 break;
+            case BARS:
+                for (int i = 0; i < 3; i++) {
+                    float bx = ox + (4.5f + i * 5.6f) * u;
+                    c.drawRoundRect(new RectF(bx, oy + 4 * u, bx + 3.4f * u, oy + 20 * u), 1.4f * u, 1.4f * u, fill);
+                }
+                break;
+            case TRI:
+                p.moveTo(ox + 6 * u, oy + 9 * u); p.lineTo(ox + 18 * u, oy + 9 * u);
+                p.lineTo(cx, oy + 16 * u); p.close();
+                c.drawPath(p, fill);
+                break;
             case DOT:
             default:
                 c.drawCircle(cx, cy, 4.2f * u, fill);
@@ -561,6 +569,8 @@ public final class UiBridge {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float radiusUnits;
+        boolean overlay;      // playing row: dark scrim + equalizer
+        boolean overlayMoves;
 
         CoverView(Activity a, float radiusUnits) {
             super(a);
@@ -604,6 +614,15 @@ public final class UiBridge {
                 c.drawRoundRect(rect, r, r, fill);
                 Paint f2 = new Paint(Paint.ANTI_ALIAS_FLAG);
                 glyph(c, NOTE, w / 2f, h / 2f, Math.min(w, h) * 0.52f, 0xFF6C7686, f2, stroke, 0f);
+            }
+            if (overlay) {
+                fill.setShader(null);
+                fill.setColor(0x99000000);
+                c.drawRoundRect(rect, r, r, fill);
+                Paint f3 = new Paint(Paint.ANTI_ALIAS_FLAG);
+                float phase = overlayMoves ? (System.currentTimeMillis() % 100000L) / 1000f : 1.2f;
+                glyph(c, EQ, w / 2f, h / 2f, Math.min(w, h) * 0.62f, accent, f3, stroke, phase);
+                if (overlayMoves && isShown()) postInvalidateOnAnimation();
             }
         }
     }
@@ -781,12 +800,12 @@ public final class UiBridge {
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             float r = d(11);
-            paint.setShader(new LinearGradient(0, 0, w, h, scaleRgb(accent, 1.1f), scaleRgb(accent, 0.55f),
+            paint.setShader(new LinearGradient(0, 0, 0, h, scaleRgb(accent, 1.06f), scaleRgb(accent, 0.86f),
                     Shader.TileMode.CLAMP));
             c.drawRoundRect(new RectF(0, 0, w, h), r, r, paint);
             paint.setShader(null);
             Paint f2 = new Paint(Paint.ANTI_ALIAS_FLAG);
-            glyph(c, NOTE, w / 2f, h / 2f, Math.min(w, h) * 0.6f, 0xFF08221A, f2, stroke, 0f);
+            glyph(c, BARS, w / 2f, h / 2f, Math.min(w, h) * 0.66f, 0xFF0B2A20, f2, stroke, 0f);
         }
     }
 
@@ -876,7 +895,6 @@ public final class UiBridge {
             buildCard(a);
             applyRows(lastRows);
             applyState(lastState);
-            act("look", String.valueOf(look));
         } catch (Throwable t) {
             showToast("LeviTunes Dex UI error: " + t);
         }
@@ -975,7 +993,7 @@ public final class UiBridge {
         card.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ---- header
+        // ---- header (same as the native panel: logo tile, title, state pill)
         LinearLayout header = new LinearLayout(a);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -985,36 +1003,26 @@ public final class UiBridge {
         LinearLayout titles = new LinearLayout(a);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.addView(tv(a, "LeviTunes", 17, TEXT, true));
-        subtitleView = tv(a, "", 9.5f, MUTED, true);
-        subtitleView.setLetterSpacing(0.08f);
+        subtitleView = tv(a, "", 9.5f, MUTED, false);
         titles.addView(subtitleView, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 2, 0, 0));
         header.addView(titles, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout pill = new LinearLayout(a);
         pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(d(9), d(5), d(11), d(5));
-        pill.setBackground(new Surface(d(13), 1));
+        pill.setGravity(Gravity.CENTER);
+        pill.setMinimumWidth(d(96));
+        pill.setPadding(d(14), d(6), d(14), d(6));
+        pill.setBackground(new Surface(d(16), 0));
         pillDot = new Icon(a, DOT);
         pillDot.scale = 0.9f;
         pillDot.useAccent = true;
         accentViews.add(pillDot);
-        pill.addView(pillDot, lpm(d(9), d(9), 0f, 0, 0, 5, 0));
-        pillText = tv(a, "Idle", 11, TEXT, true);
+        pill.addView(pillDot, lpm(d(9), d(9), 0f, 0, 0, 7, 0));
+        pillText = tv(a, "Idle", 11, MUTED, false);
         pill.addView(pillText);
-        header.addView(pill, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 0, 7, 0));
-
-        lookBtn = button(a, look == 0 ? "Classic" : (look == 1 ? "Glass" : "Blur"), 10.5f, 9, 5, 12, null);
-        lookBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { cycleLook(); }
-        });
-        header.addView(lookBtn, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 0, 7, 0));
-
-        Icon close = iconButton(a, CLOSE, 30, 15, "hide");
-        header.addView(close, lp(d(30), d(30), 0f));
+        header.addView(pill, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
         root.addView(header, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
 
@@ -1025,19 +1033,20 @@ public final class UiBridge {
         LinearLayout field = new LinearLayout(a);
         field.setOrientation(LinearLayout.HORIZONTAL);
         field.setGravity(Gravity.CENTER_VERTICAL);
-        field.setBackground(new Surface(d(13), 0));
-        field.setPadding(d(8), 0, d(6), 0);
+        field.setBackground(new Surface(d(18), 3));
+        field.setPadding(d(12), 0, d(8), 0);
         Icon mag = new Icon(a, SEARCH);
-        mag.color = MUTED;
-        field.addView(mag, lp(d(20), d(20), 0f));
+        mag.color = 0xFFC3CAD6;
+        mag.scale = 0.9f;
+        field.addView(mag, lp(d(18), d(18), 0f));
         searchBox = new EditText(a);
         searchBox.setSingleLine(true);
         searchBox.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(12.5f));
         searchBox.setTextColor(TEXT);
-        searchBox.setHintTextColor(0xFF6F7888);
+        searchBox.setHintTextColor(0xFF8A93A3);
         searchBox.setBackground(null);
         searchBox.setIncludeFontPadding(false);
-        searchBox.setPadding(d(7), 0, d(4), 0);
+        searchBox.setPadding(d(8), 0, d(4), 0);
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchBox.setHorizontallyScrolling(true);
         searchBox.addTextChangedListener(new android.text.TextWatcher() {
@@ -1057,7 +1066,7 @@ public final class UiBridge {
         });
         field.addView(searchBox, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         clearIcon = new Icon(a, CLEAR);
-        clearIcon.color = MUTED;
+        clearIcon.color = 0xFFC3CAD6;
         clearIcon.scale = 0.7f;
         clearIcon.setVisibility(View.GONE);
         clearIcon.setOnClickListener(new View.OnClickListener() {
@@ -1066,38 +1075,49 @@ public final class UiBridge {
                 act("submit", "");
             }
         });
-        field.addView(clearIcon, lp(d(24), d(24), 0f));
-        row.addView(field, lp(0, d(36), 1f));
+        field.addView(clearIcon, lp(d(26), d(26), 0f));
+        row.addView(field, lp(0, d(38), 1f));
 
         LinearLayout src = new LinearLayout(a);
         src.setOrientation(LinearLayout.HORIZONTAL);
         src.setGravity(Gravity.CENTER_VERTICAL);
-        src.setPadding(d(10), 0, d(6), d(2));
-        raise(src, buttonBase(), 13);
+        src.setPadding(d(13), 0, d(9), d(2));
+        raise(src, buttonBase(), 19);
         srcDot = new Icon(a, DOT);
         srcDot.useAccent = true;
         srcDot.scale = 0.9f;
         accentViews.add(srcDot);
-        src.addView(srcDot, lpm(d(9), d(9), 0f, 0, 0, 5, 0));
-        sourceText = tv(a, "All music", 11.5f, TEXT, true);
+        src.addView(srcDot, lpm(d(9), d(9), 0f, 0, 0, 6, 0));
+        sourceText = tv(a, "All music", 11.5f, TEXT, false);
         src.addView(sourceText);
-        Icon arrow = new Icon(a, ARROW);
-        arrow.color = MUTED;
-        arrow.scale = 0.8f;
-        src.addView(arrow, lp(d(16), d(16), 0f));
+        Icon arrow = new Icon(a, TRI);
+        arrow.color = 0xFFC3CAD6;
+        arrow.scale = 0.9f;
+        src.addView(arrow, lpm(d(18), d(18), 0f, 8, 0, 0, 0));
         src.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { act("src", ""); }
         });
-        row.addView(src, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(36), 0f, 7, 0, 0, 0));
+        row.addView(src, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(38), 0f, 8, 0, 0, 0));
 
-        actionText = button(a, "Search", 11.5f, 12, 0, 13, null);
-        actionText.setGravity(Gravity.CENTER);
-        actionText.setOnClickListener(new View.OnClickListener() {
+        LinearLayout go = new LinearLayout(a);
+        go.setOrientation(LinearLayout.HORIZONTAL);
+        go.setGravity(Gravity.CENTER_VERTICAL);
+        go.setPadding(d(12), 0, d(14), d(2));
+        raise(go, buttonBase(), 19);
+        Icon goIcon = new Icon(a, SEARCH);
+        goIcon.useAccent = true;
+        goIcon.scale = 0.9f;
+        accentViews.add(goIcon);
+        go.addView(goIcon, lpm(d(18), d(18), 0f, 0, 0, 6, 0));
+        actionText = tv(a, "Search", 11.5f, accent, false);
+        searchLabel = actionText;
+        go.addView(actionText);
+        go.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { submitSearch(); }
         });
-        row.addView(actionText, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(36), 0f, 7, 0, 0, 0));
+        row.addView(go, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(38), 0f, 8, 0, 0, 0));
         root.addView(row, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 9, 0, 7));
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 9, 0, 8));
 
         // ---- list
         adapter = new RowAdapter(a);
@@ -1107,7 +1127,8 @@ public final class UiBridge {
         listView.setDividerHeight(0);
         listView.setSelector(new ColorDrawable(Color.TRANSPARENT));
         listView.setCacheColorHint(Color.TRANSPARENT);
-        listView.setVerticalScrollBarEnabled(false);
+        listView.setVerticalScrollBarEnabled(true);
+        listView.setScrollBarSize(Math.max(2, d(2.5f)));
         listView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         listView.setBackground(new Surface(d(14), 0));
         listView.setPadding(0, d(3), 0, d(3));
@@ -1119,35 +1140,56 @@ public final class UiBridge {
         });
         root.addView(listView, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // ---- now playing strip
+        // ---- now playing strip: two rows, like the native panel
         LinearLayout strip = new LinearLayout(a);
         strip.setOrientation(LinearLayout.VERTICAL);
-        strip.setPadding(d(10), d(8), d(10), d(9));
+        strip.setPadding(d(10), d(7), d(10), d(6));
         strip.setBackground(new Surface(d(15), 1));
 
         LinearLayout nowRow = new LinearLayout(a);
         nowRow.setOrientation(LinearLayout.HORIZONTAL);
         nowRow.setGravity(Gravity.CENTER_VERTICAL);
-        nowCover = new CoverView(a, 9);
-        nowRow.addView(nowCover, lpm(d(40), d(40), 0f, 0, 0, 9, 0));
+        nowCover = new CoverView(a, 7);
+        nowRow.addView(nowCover, lpm(d(38), d(38), 0f, 0, 0, 9, 0));
         LinearLayout names = new LinearLayout(a);
         names.setOrientation(LinearLayout.VERTICAL);
-        titleView = tv(a, "Choose a song", 14, TEXT, true);
+        titleView = tv(a, "Choose a song", 14, TEXT, false);
         artistView = tv(a, "LeviTunes", 10.5f, MUTED, false);
         names.addView(titleView);
         names.addView(artistView, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 3, 0, 0));
         nowRow.addView(names, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        saveBtn = button(a, "SAVE", 9.5f, 8, 5, 10, "save");
+
+        LinearLayout tags = new LinearLayout(a);
+        tags.setOrientation(LinearLayout.VERTICAL);
+        tags.setGravity(Gravity.CENTER);
+        radioBtn = tag(a, "RADIO", "radio");
+        saveBtn = tag(a, "SAVE", "save");
         saveBtn.setVisibility(View.GONE);
-        nowRow.addView(saveBtn, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 5, 0, 0, 0));
-        lyrBtn = button(a, "LYRICS", 9.5f, 8, 5, 10, "lyr");
-        nowRow.addView(lyrBtn, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 5, 0, 0, 0));
-        radioBtn = button(a, "RADIO", 9.5f, 8, 5, 10, "radio");
-        nowRow.addView(radioBtn, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 5, 0, 0, 0));
+        lyrBtn = tag(a, "LYRICS", "lyr");
+        tags.addView(radioBtn);
+        tags.addView(saveBtn);
+        tags.addView(lyrBtn);
+        nowRow.addView(tags, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 4, 0, 4, 0));
+
+        shufIcon = flat(a, SHUF, "shuf");
+        Icon prev = flat(a, PREV, "prev");
+        playIcon = new Icon(a, PLAY);
+        playIcon.scale = 0.5f;
+        playIcon.color = 0xFF08221A;
+        Raised pr = raise(playIcon, buttonBase(), 21);
+        pr.filled = true;
+        playIcon.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act("play", ""); }
+        });
+        Icon next = flat(a, NEXT, "next");
+        loopIcon = flat(a, LOOP, "loop");
+        nowRow.addView(shufIcon, lp(d(32), d(36), 0f));
+        nowRow.addView(prev, lp(d(32), d(36), 0f));
+        nowRow.addView(playIcon, lpm(d(46), d(42), 0f, 2, 0, 2, 0));
+        nowRow.addView(next, lp(d(32), d(36), 0f));
+        nowRow.addView(loopIcon, lp(d(32), d(36), 0f));
         strip.addView(nowRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
 
@@ -1166,37 +1208,15 @@ public final class UiBridge {
         accentViews.add(seekBar);
         seekRow.addView(seekBar, lpm(0, d(20), 1f, 4, 0, 4, 0));
         durTime = tv(a, "0:00", 9.5f, MUTED, false);
-        seekRow.addView(durTime);
-        strip.addView(seekRow, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 5, 0, 3));
-
-        LinearLayout ctl = new LinearLayout(a);
-        ctl.setOrientation(LinearLayout.HORIZONTAL);
-        ctl.setGravity(Gravity.CENTER_VERTICAL);
-        shufIcon = iconButton(a, SHUF, 34, 12, "shuf");
-        Icon prev = iconButton(a, PREV, 34, 12, "prev");
-        playIcon = new Icon(a, PLAY);
-        playIcon.scale = 0.5f;
-        playIcon.color = 0xFF08221A;
-        Raised pr = raise(playIcon, buttonBase(), 20);
-        pr.filled = true;
-        playIcon.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { act("play", ""); }
-        });
-        Icon next = iconButton(a, NEXT, 34, 12, "next");
-        loopIcon = iconButton(a, LOOP, 34, 12, "loop");
-        ctl.addView(shufIcon, lpm(d(36), d(32), 0f, 0, 0, 6, 0));
-        ctl.addView(prev, lpm(d(36), d(32), 0f, 0, 0, 6, 0));
-        ctl.addView(playIcon, lpm(d(46), d(38), 0f, 0, 0, 6, 0));
-        ctl.addView(next, lpm(d(36), d(32), 0f, 0, 0, 6, 0));
-        ctl.addView(loopIcon, lpm(d(36), d(32), 0f, 0, 0, 10, 0));
+        seekRow.addView(durTime, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 0, 10, 0));
         speakerIcon = new Icon(a, SPEAKER);
         speakerIcon.color = MUTED;
-        speakerIcon.scale = 0.7f;
+        speakerIcon.scale = 0.78f;
         speakerIcon.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { act("mute", ""); }
         });
-        ctl.addView(speakerIcon, lp(d(26), d(26), 0f));
+        seekRow.addView(speakerIcon, lp(d(24), d(24), 0f));
         volumeBar = new Slim(a);
         volumeBar.max = 100;
         volumeBar.progress = 80;
@@ -1208,20 +1228,34 @@ public final class UiBridge {
             public void onStop(int v) { volumeDragging = false; }
         };
         accentViews.add(volumeBar);
-        ctl.addView(volumeBar, lp(0, d(24), 1f));
-        strip.addView(ctl, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+        seekRow.addView(volumeBar, lp(d(130), d(22), 0f));
+        strip.addView(seekRow, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 2, 0, 0));
         root.addView(strip, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 8, 0, 0));
     }
 
-    private static void cycleLook() {
-        look = (look + 1) % 3;
-        try {
-            app.getSharedPreferences("levitunes_dexui", 0).edit().putInt("look", look).apply();
-        } catch (Throwable ignored) { }
-        act("look", String.valueOf(look));
-        ensureGeometry();   // builds again with the new look
+    /** Small text-only label button (SAVE / LYRICS / RADIO). */
+    private static TextView tag(Activity a, String label, final String action) {
+        TextView t = tv(a, label, 8.5f, MUTED, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(d(6), d(3), d(6), d(3));
+        t.setClickable(true);
+        t.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act(action, ""); }
+        });
+        return t;
+    }
+
+    /** Flat icon button (no card), like the native transport buttons. */
+    private static Icon flat(Activity a, int kind, final String action) {
+        Icon i = new Icon(a, kind);
+        i.scale = 0.62f;
+        i.setClickable(true);
+        i.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act(action, ""); }
+        });
+        return i;
     }
 
     private static void submitSearch() {
@@ -1241,7 +1275,7 @@ public final class UiBridge {
     private static final class RowHolder {
         TextView title, sub;
         CoverView cover;
-        Icon eq, dots;
+        Icon dots;
         RowBg bg;
         boolean sel;
     }
@@ -1273,7 +1307,7 @@ public final class UiBridge {
                 h.bg = new RowBg();
                 inner.setBackground(h.bg);
                 h.cover = new CoverView(a, 8);
-                inner.addView(h.cover, lpm(d(36), d(36), 0f, 0, 0, 10, 0));
+                inner.addView(h.cover, lpm(d(38), d(38), 0f, 0, 0, 10, 0));
                 LinearLayout col = new LinearLayout(a);
                 col.setOrientation(LinearLayout.VERTICAL);
                 h.title = tv(a, "", 13.5f, TEXT, false);
@@ -1282,17 +1316,12 @@ public final class UiBridge {
                 col.addView(h.sub, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 3, 0, 0));
                 inner.addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                h.eq = new Icon(a, EQ);
-                h.eq.useAccent = true;
-                h.eq.animate = true;
-                h.eq.scale = 0.9f;
-                inner.addView(h.eq, lpm(d(22), d(22), 0f, 0, 0, 2, 0));
                 h.dots = new Icon(a, DOTS);
                 h.dots.color = MUTED;
                 h.dots.scale = 0.62f;
                 inner.addView(h.dots, lp(d(32), d(38), 0f));
                 outer.addView(inner, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, d(44)));
+                        ViewGroup.LayoutParams.MATCH_PARENT, d(46)));
                 outer.setTag(h);
                 root = outer;
             } else {
@@ -1303,10 +1332,9 @@ public final class UiBridge {
             h.title.setText(title[position]);
             h.sub.setText(sub[position]);
             h.title.setTextColor(h.sel ? accent : TEXT);
-            h.title.setTypeface(h.sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            h.eq.setVisibility(h.sel ? View.VISIBLE : View.GONE);
-            h.eq.animate = h.sel && playing;
-            if (h.eq.animate) h.eq.postInvalidateOnAnimation();
+            h.title.setTypeface(Typeface.DEFAULT);
+            h.cover.overlay = h.sel;
+            h.cover.overlayMoves = h.sel && playing;
             h.cover.set(cov[position]);
             ((View) h.title.getParent().getParent()).invalidate();
             h.dots.setOnClickListener(new View.OnClickListener() {
@@ -1366,10 +1394,22 @@ public final class UiBridge {
             float hue = (float) Math.toDegrees(Math.atan2(sy, sx));
             if (hue < 0) hue += 360f;
             float sat = Math.max(0.45f, Math.min(0.85f, ss / sw * 1.15f));
-            return Color.HSVToColor(new float[] {hue, sat, 0.95f});
+            return brighten(Color.HSVToColor(new float[] {hue, sat, 0.97f}));
         } catch (Throwable t) {
             return MINT;
         }
+    }
+
+    /** Lifts dark hues (blue, purple) until text in that colour is easy to read. */
+    private static int brighten(int c) {
+        for (int i = 0; i < 12; i++) {
+            float lum = (0.2126f * Color.red(c) + 0.7152f * Color.green(c) + 0.0722f * Color.blue(c)) / 255f;
+            if (lum >= 0.62f) break;
+            c = Color.rgb(Color.red(c) + (255 - Color.red(c)) / 6,
+                          Color.green(c) + (255 - Color.green(c)) / 6,
+                          Color.blue(c) + (255 - Color.blue(c)) / 6);
+        }
+        return c;
     }
 
     private static void setAccent(int target) {
@@ -1400,8 +1440,9 @@ public final class UiBridge {
             }
         }
         if (pillDot != null) pillDot.invalidate();
-        if (radioBtn != null) radioBtn.setTextColor(radioOn ? accent : TEXT);
-        if (lyrBtn != null) lyrBtn.setTextColor(lyrOn ? accent : TEXT);
+        if (radioBtn != null) radioBtn.setTextColor(radioOn ? accent : MUTED);
+        if (lyrBtn != null) lyrBtn.setTextColor(lyrOn ? accent : MUTED);
+        if (searchLabel != null) searchLabel.setTextColor(accent);
     }
 
     private static void onCoversChanged() {
@@ -1427,6 +1468,13 @@ public final class UiBridge {
         if (card == null || titleView == null) return;
         try {
             JSONObject o = new JSONObject(json == null || json.length() == 0 ? "{}" : json);
+            int lk = o.optInt("lk", look);
+            if (lk < 0 || lk > 2) lk = 0;
+            if (lk != look) {
+                look = lk;
+                ensureGeometry();   // builds again with the new look
+                if (card == null) return;
+            }
             int nx = o.optInt("gx", gx), ny = o.optInt("gy", gy);
             int nw = o.optInt("gw", gw), nh = o.optInt("gh", gh);
             if (nx != gx || ny != gy || nw != gw || nh != gh) {
@@ -1436,12 +1484,13 @@ public final class UiBridge {
             }
             titleView.setText(o.optString("t", ""));
             artistView.setText(o.optString("a", ""));
-            subtitleView.setText(o.optString("sub", "").toUpperCase());
+            subtitleView.setText(o.optString("sub", ""));
             String chip = o.optString("chip", "Idle");
             pillText.setText(chip);
-            pillDot.useAccent = "Playing".equals(chip);
-            pillDot.color = MUTED;
+            pillDot.useAccent = "Playing".equals(chip) || "Loading".equals(chip);
+            pillDot.color = 0xFF6F7888;
             pillDot.invalidate();
+            pillText.setTextColor("Idle".equals(chip) ? MUTED : TEXT);
             sourceText.setText(o.optString("src", ""));
             actionText.setText(o.optString("act", ""));
             searchBox.setHint(o.optString("ph", "Search"));
@@ -1454,22 +1503,19 @@ public final class UiBridge {
             String save = o.optString("save", "");
             saveBtn.setVisibility(save.length() > 0 ? View.VISIBLE : View.GONE);
             saveBtn.setText(save);
-            saveBtn.setTextColor("SAVED".equals(save) ? accent : TEXT);
+            saveBtn.setTextColor("SAVED".equals(save) ? accent : MUTED);
 
             playing = o.optInt("play", 0) != 0;
             playIcon.set(playing ? PAUSE : PLAY, 0xFF08221A, false);
+            actionText.setTextColor(accent);
             boolean shuf = o.optInt("shuf", 0) != 0;
             loopMode = o.optInt("loop", 0);
             radioOn = o.optInt("radio", 0) != 0;
             lyrOn = o.optInt("lyr", 0) != 0;
-            setLit(shufIcon, shuf);
-            setLit(loopIcon, loopMode != 0);
             shufIcon.set(SHUF, shuf ? accent : TEXT, shuf);
             loopIcon.set(loopMode == 2 ? LOOP1 : LOOP, loopMode != 0 ? accent : TEXT, loopMode != 0);
-            setLit(radioBtn, radioOn);
-            setLit(lyrBtn, lyrOn);
-            radioBtn.setTextColor(radioOn ? accent : TEXT);
-            lyrBtn.setTextColor(lyrOn ? accent : TEXT);
+            radioBtn.setTextColor(radioOn ? accent : MUTED);
+            lyrBtn.setTextColor(lyrOn ? accent : MUTED);
             int dur = o.optInt("dur", 0);
             int pos = o.optInt("pos", 0);
             if (!seeking) {

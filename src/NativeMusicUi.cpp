@@ -323,7 +323,7 @@ void NativeMusicUi::initializeSettingsEntries() {
     setConfigEntry(mSettings[mSettingCount++], "ui_style",
                    "UI Style", leviabi::ConfigType::Radio, uiStyle,
                    // The Mod Menu keeps only the first 22 characters of this list.
-                   "Classic,Glass,Blur,Dex");
+                   "Classic,Glass,Blur");
     setConfigEntry(mSettings[mSettingCount++], "pause_playback",
                    "Pause Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
@@ -2542,8 +2542,8 @@ bool NativeMusicUi::ensureDex() {
         tried = true;
         if (uidex::init()) levi_log(LOG_INFO_VALUE, LogTag, "dex UI ready");
         else {
-            levi_log(LOG_WARN_VALUE, LogTag, "dex UI unavailable; using the glass panel");
-            toast("Dex UI is not in this build: using the Glass panel");
+            levi_log(LOG_WARN_VALUE, LogTag, "dex UI unavailable; using the built-in panel");
+            toast("Dex UI is not available: using the built-in panel");
         }
     }
     return uidex::isReady();
@@ -2660,6 +2660,7 @@ void NativeMusicUi::buildDexState(char* out, usize cap) {
         jwRaw(w, ",\"cv\":"); jwStr(w, cv);
     }
     jwRaw(w, ",\"lyr\":"); jwInt(w, mConfig->config().showLyricsOverlay ? 1 : 0);
+    jwRaw(w, ",\"lk\":");  jwInt(w, mConfig->config().uiStyle);
     jwRaw(w, ",\"ts\":");   jwInt(w, mToastSeq);
     jwRaw(w, ",\"tm\":");   jwStr(w, mToast);
     if (mMenuOpen && mMenuCount > 0) {
@@ -2761,11 +2762,6 @@ void NativeMusicUi::handleDexAction(const char* action, const char* arg) {
         activateControl(control);
         return;
     }
-    if (strcmp(action, "look") == 0) {
-        int v = dexInt(arg);
-        mDexLook = (v < 0 || v > 2) ? 0 : v;
-        return;
-    }
     if (strcmp(action, "lyr") == 0) {
         const bool now = !mConfig->config().showLyricsOverlay;
         mConfig->setShowLyricsOverlay(now);
@@ -2857,7 +2853,7 @@ void NativeMusicUi::renderDex() {
         uidex::show();
     }
     {   // Blur look: the real blur sits behind the Android card.
-        const bool wantBlur = mDexLook == 2 && ytclient::isReady();
+        const bool wantBlur = mConfig->config().uiStyle == 2 && ytclient::isReady();
         if (wantBlur != mProtoShown && ytclient::isReady()) {
             ytclient::glassProto(wantBlur);
             mProtoShown = wantBlur;
@@ -2894,8 +2890,8 @@ void NativeMusicUi::renderUnlocked() {
     mCommandCount = 0;
     mCoverBudget = 2;
     mEnsureBudget = 1;
-    {   // UI Style 3 = Dex UI (Android views). Falls back to the glass panel.
-        const bool wantDex = mConfig->config().uiStyle == 3 && ensureDex();
+    {   // The panel is the Dex UI (Android views); the old native panel is the fallback.
+        const bool wantDex = ensureDex();
         if (wantDex != (mDexOn != 0)) {
             mDexOn = wantDex ? 1 : 0;
             mLastBtnSig = -1;
