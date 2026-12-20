@@ -3,6 +3,20 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.11.6
+- **Dex UI redesign (test).** The Dex panel now looks like the native panel: cover
+  pictures on every row, drawn icons (shuffle, previous, play/pause, next, loop,
+  radio, speaker, search, three dots), a playing-row highlight with a moving
+  equalizer, small SAVE / LYRICS / RADIO buttons, a slim seek bar with times and a
+  slim volume bar. Buttons are raised cards (light top edge, darker bottom edge).
+- **Cover colour.** The panel rim, the play button, the bars and the playing row take
+  the colour of the current song's cover (mint when there is none).
+- **Three looks** in the header chip: Classic (solid), Glass (see-through) and Blur
+  (glass with the blurred game behind it). The choice is remembered.
+- The card sits where the native panel sits and has its size. The row menu opens
+  inside the card. LYRICS toggles the on-screen lyrics.
+- Covers of local songs are not shown yet (placeholder tile).
+
 ## 1.11.5
 - **Dex UI (test).** New UI Style option "Dex" (test): the panel is built from
   real Android views (loaded from a small dex bundled in the mod) instead of being

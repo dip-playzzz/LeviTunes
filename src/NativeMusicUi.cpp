@@ -2549,6 +2549,24 @@ bool NativeMusicUi::ensureDex() {
     return uidex::isReady();
 }
 
+// Cover image URL for a row or the playing song ("" = no cover).
+template <class T>
+static void dexCoverUrl(const T& it, bool downloaded, char* out, usize cap) {
+    out[0] = 0;
+    if (it.kind == 0 || it.kind == 1 || it.kind == 2) {            // song / album / list
+        if (it.thumb[0]) snprintf(out, cap, "%s", it.thumb);
+        else if (it.kind == 0 && it.id[0])
+            snprintf(out, cap, "https://i.ytimg.com/vi/%.20s/mqdefault.jpg", it.id);
+    } else if (it.kind == 5 && downloaded) {                        // saved song: file name = video id
+        const char* name = strrchr(it.id, '/');
+        name = name ? name + 1 : it.id;
+        char vid[24]{};
+        int n = 0;
+        while (name[n] && name[n] != '.' && n < 20) { vid[n] = name[n]; ++n; }
+        if (n >= 6) snprintf(out, cap, "https://i.ytimg.com/vi/%s/mqdefault.jpg", vid);
+    }
+}
+
 void NativeMusicUi::buildDexState(char* out, usize cap) {
     Jw w{out, cap, 0};
     out[0] = 0;
@@ -2626,6 +2644,22 @@ void NativeMusicUi::buildDexState(char* out, usize cap) {
     jwRaw(w, ",\"shuf\":"); jwInt(w, mConfig->config().shuffleEnabled ? 1 : 0);
     jwRaw(w, ",\"loop\":"); jwInt(w, mConfig->config().loopMode);
     jwRaw(w, ",\"radio\":"); jwInt(w, mConfig->config().autoRadio ? 1 : 0);
+    {
+        float lx = 0, ly = 0, lw = 0, lh = 0, ls = 1;
+        calculateLayout(lx, ly, lw, lh, ls);
+        const float vw = static_cast<float>(mViewportWidth > 0 ? mViewportWidth : 1280);
+        const float vh = static_cast<float>(mViewportHeight > 0 ? mViewportHeight : 720);
+        jwRaw(w, ",\"gx\":"); jwInt(w, static_cast<int>(lx / vw * 1000.0f + 0.5f));
+        jwRaw(w, ",\"gy\":"); jwInt(w, static_cast<int>(ly / vh * 1000.0f + 0.5f));
+        jwRaw(w, ",\"gw\":"); jwInt(w, static_cast<int>(lw / vw * 1000.0f + 0.5f));
+        jwRaw(w, ",\"gh\":"); jwInt(w, static_cast<int>(lh / vh * 1000.0f + 0.5f));
+    }
+    {
+        char cv[200]{};
+        if (onlineNow) dexCoverUrl(mOnlinePlay, false, cv, sizeof(cv));
+        jwRaw(w, ",\"cv\":"); jwStr(w, cv);
+    }
+    jwRaw(w, ",\"lyr\":"); jwInt(w, mConfig->config().showLyricsOverlay ? 1 : 0);
     jwRaw(w, ",\"ts\":");   jwInt(w, mToastSeq);
     jwRaw(w, ",\"tm\":");   jwStr(w, mToast);
     if (mMenuOpen && mMenuCount > 0) {
@@ -2681,6 +2715,12 @@ void NativeMusicUi::buildDexRows(char* out, usize cap) {
             jwStr(w, it.title);
             jwRaw(w, ",\"a\":");
             jwStr(w, meta);
+            {
+                char cv[200]{};
+                dexCoverUrl(it, it.kind == OiLocal && inDownloads(it.id), cv, sizeof(cv));
+                jwRaw(w, ",\"c\":");
+                jwStr(w, cv);
+            }
             jwRaw(w, ",\"s\":");
             jwInt(w, itemMatchesPath(it, mSnapshot.path) ? 1 : 0);
             jwRaw(w, "}");
@@ -2719,6 +2759,17 @@ void NativeMusicUi::handleDexAction(const char* action, const char* arg) {
         if (control >= ControlRowBase && control < ControlRowMenuBase &&
             dexInt(arg) < 0) return;
         activateControl(control);
+        return;
+    }
+    if (strcmp(action, "look") == 0) {
+        int v = dexInt(arg);
+        mDexLook = (v < 0 || v > 2) ? 0 : v;
+        return;
+    }
+    if (strcmp(action, "lyr") == 0) {
+        const bool now = !mConfig->config().showLyricsOverlay;
+        mConfig->setShowLyricsOverlay(now);
+        toast(now ? "Lyrics on screen: on" : "Lyrics on screen: off");
         return;
     }
     if (strcmp(action, "hide") == 0) {
@@ -2805,7 +2856,22 @@ void NativeMusicUi::renderDex() {
         gDexRowsPrev[0] = 0;
         uidex::show();
     }
-    syncGlass(false, 0, 0, 0, 0, 0);
+    {   // Blur look: the real blur sits behind the Android card.
+        const bool wantBlur = mDexLook == 2 && ytclient::isReady();
+        if (wantBlur != mProtoShown && ytclient::isReady()) {
+            ytclient::glassProto(wantBlur);
+            mProtoShown = wantBlur;
+            mGlassVisible = false;
+            mGlassSent[0] = mGlassSent[1] = mGlassSent[2] = mGlassSent[3] = -1;
+        }
+        if (wantBlur) {
+            float lx = 0, ly = 0, lw = 0, lh = 0, ls = 1;
+            calculateLayout(lx, ly, lw, lh, ls);
+            syncGlass(true, lx, ly, lw, lh, lw * (20.0f / 560.0f));
+        } else {
+            syncGlass(false, 0, 0, 0, 0, 0);
+        }
+    }
     mVisible = 1;
     mShowLyrics = false;
     mShowChangelog = false;

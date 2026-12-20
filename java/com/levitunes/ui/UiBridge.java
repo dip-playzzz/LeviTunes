@@ -1,17 +1,30 @@
 package com.levitunes.ui;
 
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Application;
-import android.content.DialogInterface;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -22,28 +35,43 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * LeviTunes "Dex UI" (experiment): the panel as Android views.
+ * LeviTunes "Dex UI": the music panel as Android views.
  *
  * Native code owns all music logic. This class only shows the state it is given
  * (update / setRows) and reports taps as small text actions (takeAction).
  * Every call from native is safe to make from any thread.
+ *
+ * Everything is laid out in a 560 x 410 design space (the native panel's size),
+ * scaled to wherever the native panel would be.
  */
 public final class UiBridge {
-    private static final int ACCENT = 0xFF52E3A4;
+    private static final int MINT = 0xFF52E3A4;
     private static final int TEXT = 0xFFF2F4F8;
     private static final int MUTED = 0xFF9AA2B3;
-    private static final int CARD = 0xE0161A21;
-    private static final int CHIP = 0x26FFFFFF;
+
+    // look: 0 Classic (solid), 1 Glass (translucent), 2 Blur (glass + blurred game)
+    private static int look;
+    private static int accent = MINT;
+    private static float U = 1.6f;
 
     private static Application app;
     private static Handler main;
@@ -51,23 +79,33 @@ public final class UiBridge {
     private static FrameLayout card;
     private static boolean wantShown;
 
-    private static TextView subtitleView, chipView, closeView;
+    // card geometry from native (permille of the screen)
+    private static int gx = 200, gy = 150, gw = 600, gh = 700;
+    private static int builtW, builtH;
+    private static int builtLook = -1;
+
     private static EditText searchBox;
-    private static TextView sourceView, actionView;
+    private static Icon clearIcon;
+    private static TextView subtitleView, pillText, sourceText, actionText;
+    private static Icon pillDot, srcDot, playIcon, shufIcon, loopIcon, radioIcon, speakerIcon;
+    private static TextView titleView, artistView, saveBtn, lyrBtn, radioBtn, curTime, durTime, lookBtn;
+    private static CoverView nowCover;
+    private static Slim seekBar, volumeBar;
     private static ListView listView;
     private static RowAdapter adapter;
-    private static TextView titleView, artistView, saveView, timeView;
-    private static SeekBar seekBar, volumeBar;
-    private static TextView shufView, prevView, playView, nextView, loopView, radioView;
     private static boolean seeking, volumeDragging, applyingText;
     private static long lastUserVolumeMs;
+    private static boolean playing;
+    private static int loopMode;
 
-    private static AlertDialog menuDialog;
+    private static FrameLayout menuLayer;
     private static String menuSig = "";
-    private static boolean closingMenuMyself;
     private static int lastToastSeq = -1;
-    private static String lastRows = "";
+    private static String lastRows = "[]";
     private static String lastState = "{}";
+    private static String lastCv = "";
+    private static ValueAnimator accentAnim;
+    private static final ArrayList<View> accentViews = new ArrayList<View>();
 
     // ---- native <-> java queue -------------------------------------------
     private static final ArrayList<String> actions = new ArrayList<String>();
@@ -90,6 +128,10 @@ public final class UiBridge {
     public static void install(Application application) {
         app = application;
         main = new Handler(Looper.getMainLooper());
+        try {
+            look = app.getSharedPreferences("levitunes_dexui", 0).getInt("look", 0);
+            if (look < 0 || look > 2) look = 0;
+        } catch (Throwable ignored) { look = 0; }
     }
 
     public static void show() {
@@ -121,7 +163,6 @@ public final class UiBridge {
         main.post(new Runnable() { public void run() { showToast(msg); } });
     }
 
-    // ---- helpers -----------------------------------------------------------
     private static void showToast(String msg) {
         try {
             if (app != null && msg != null && msg.length() > 0)
@@ -129,6 +170,673 @@ public final class UiBridge {
         } catch (Throwable ignored) { }
     }
 
+    // ---- units and colours --------------------------------------------------
+    private static int d(float v) { return Math.max(1, Math.round(v * U)); }
+
+    private static int withAlpha(int c, int a) { return (c & 0x00FFFFFF) | (a << 24); }
+
+    private static int scaleRgb(int c, float f) {
+        int r = Math.min(255, Math.max(0, Math.round(Color.red(c) * f)));
+        int g = Math.min(255, Math.max(0, Math.round(Color.green(c) * f)));
+        int b = Math.min(255, Math.max(0, Math.round(Color.blue(c) * f)));
+        return Color.argb(Color.alpha(c), r, g, b);
+    }
+
+    private static int cardFill() { return look == 0 ? 0xFF13161C : (look == 1 ? 0xB8141820 : 0x80101419); }
+    private static int sunkFill() { return look == 0 ? 0xFF0C0E12 : (look == 1 ? 0x59000000 : 0x4A000000); }
+    private static int stripFill() { return look == 0 ? 0xFF181C23 : (look == 1 ? 0x30FFFFFF : 0x28FFFFFF); }
+    private static int buttonBase() { return look == 0 ? 0xFF262C36 : (look == 1 ? 0x42FFFFFF : 0x3AFFFFFF); }
+
+    // ---- drawables ----------------------------------------------------------
+
+    /** The card: fill + a thin rim in the accent colour that fades along the edge. */
+    private static final class Rim extends Drawable {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float radius;
+        private int w, h;
+        private Shader rimShader, glowShader;
+        private int shaderAccent;
+
+        Rim(float radius) {
+            this.radius = radius;
+            stroke.setStyle(Paint.Style.STROKE);
+            glow.setStyle(Paint.Style.STROKE);
+        }
+
+        @Override protected void onBoundsChange(Rect b) { w = b.width(); h = b.height(); shaderAccent = 0; }
+
+        @Override public void draw(Canvas c) {
+            if (w <= 0) return;
+            if (shaderAccent != accent) {
+                shaderAccent = accent;
+                rimShader = new LinearGradient(0, 0, w, h,
+                        new int[] {withAlpha(accent, 0xE0), withAlpha(accent, 0x40),
+                                   withAlpha(accent, 0x28), withAlpha(accent, 0xB0)},
+                        new float[] {0f, 0.35f, 0.65f, 1f}, Shader.TileMode.CLAMP);
+                glowShader = new LinearGradient(0, 0, w, h,
+                        new int[] {withAlpha(accent, 0x50), withAlpha(accent, 0x00),
+                                   withAlpha(accent, 0x00), withAlpha(accent, 0x38)},
+                        new float[] {0f, 0.4f, 0.6f, 1f}, Shader.TileMode.CLAMP);
+            }
+            float sw = Math.max(1f, d(1.2f));
+            RectF r = new RectF(sw, sw, w - sw, h - sw);
+            fill.setColor(cardFill());
+            c.drawRoundRect(r, radius, radius, fill);
+            glow.setShader(glowShader);
+            glow.setStrokeWidth(sw * 4f);
+            c.drawRoundRect(r, radius, radius, glow);
+            stroke.setShader(rimShader);
+            stroke.setStrokeWidth(sw);
+            c.drawRoundRect(r, radius, radius, stroke);
+        }
+
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** A flat rounded surface (list background, strip, search field, menu). */
+    private static final class Surface extends Drawable {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float radius;
+        private final boolean sunk;
+        private int kind;   // 0 sunk, 1 strip, 2 menu
+
+        Surface(float radius, int kind) {
+            this.radius = radius;
+            this.kind = kind;
+            this.sunk = kind == 0;
+            line.setStyle(Paint.Style.STROKE);
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float sw = Math.max(1f, d(1f));
+            RectF r = new RectF(b.left + sw / 2, b.top + sw / 2, b.right - sw / 2, b.bottom - sw / 2);
+            fill.setColor(kind == 0 ? sunkFill() : (kind == 1 ? stripFill()
+                    : (look == 0 ? 0xFF1A1E26 : 0xE61A1E26)));
+            c.drawRoundRect(r, radius, radius, fill);
+            line.setStrokeWidth(sw);
+            line.setColor(kind == 0 ? 0x1AFFFFFF : withAlpha(accent, 0x40));
+            c.drawRoundRect(r, radius, radius, line);
+        }
+
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Raised button: light top edge, darker bottom edge, pressed = sinks. */
+    private static final class Raised extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float radius;
+        private final int base;
+        boolean pressed;
+        boolean lit;       // accent outline
+        boolean filled;    // accent fill (play button)
+        private Shader face;
+        private int faceKey;
+        private int fw, fh;
+
+        Raised(int base, float radius) {
+            this.base = base;
+            this.radius = radius;
+            line.setStyle(Paint.Style.STROKE);
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            float edge = pressed ? Math.max(1f, d(0.8f)) : Math.max(2f, d(2.2f));
+            int fillColor = filled ? accent : base;
+            int top = filled ? scaleRgb(accent, 1.12f) : scaleRgb(fillColor, 1.35f);
+            int dark = scaleRgb(filled ? accent : fillColor, 0.45f);
+            if (!filled && (Color.alpha(fillColor) < 0xF0)) dark = withAlpha(0xFF000000, Math.min(0xAA, Color.alpha(fillColor) + 0x40));
+            RectF all = new RectF(b.left, b.top + (pressed ? edge - Math.max(1f, d(0.8f)) : 0), b.right, b.bottom);
+            paint.setShader(null);
+            paint.setColor(dark);
+            c.drawRoundRect(all, radius, radius, paint);
+            RectF faceRect = new RectF(b.left, b.top + (pressed ? edge : 0), b.right, b.bottom - edge);
+            int key = (int) faceRect.height() * 31 + fillColor + (filled ? 7 : 0);
+            if (face == null || key != faceKey || fw != b.width()) {
+                faceKey = key;
+                fw = b.width();
+                face = new LinearGradient(0, faceRect.top, 0, faceRect.bottom, top, fillColor,
+                        Shader.TileMode.CLAMP);
+            }
+            paint.setShader(face);
+            c.save();
+            c.translate(0, 0);
+            c.drawRoundRect(faceRect, radius, radius, paint);
+            c.restore();
+            paint.setShader(null);
+            // top highlight
+            float sw = Math.max(1f, d(0.9f));
+            line.setStrokeWidth(sw);
+            RectF inner = new RectF(faceRect.left + sw / 2, faceRect.top + sw / 2,
+                    faceRect.right - sw / 2, faceRect.bottom - sw / 2);
+            line.setShader(new LinearGradient(0, inner.top, 0, inner.bottom,
+                    filled ? 0x66FFFFFF : 0x4DFFFFFF, 0x05FFFFFF, Shader.TileMode.CLAMP));
+            c.drawRoundRect(inner, radius, radius, line);
+            line.setShader(null);
+            if (lit && !filled) {
+                line.setColor(withAlpha(accent, 0xB0));
+                c.drawRoundRect(inner, radius, radius, line);
+            }
+        }
+
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    private static final class RowBg extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        boolean sel;
+
+        @Override public void draw(Canvas c) {
+            if (!sel) return;
+            Rect b = getBounds();
+            float r = d(10);
+            paint.setColor(withAlpha(accent, 0x22));
+            c.drawRoundRect(new RectF(b.left, b.top, b.right, b.bottom), r, r, paint);
+            paint.setColor(accent);
+            float bw = d(2.6f);
+            c.drawRoundRect(new RectF(b.left + d(2), b.top + d(8), b.left + d(2) + bw, b.bottom - d(8)),
+                    bw, bw, paint);
+        }
+
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    private static final View.OnTouchListener PRESS = new View.OnTouchListener() {
+        public boolean onTouch(View v, MotionEvent e) {
+            Drawable bg = v.getBackground();
+            if (bg instanceof Raised) {
+                int a = e.getActionMasked();
+                boolean was = ((Raised) bg).pressed;
+                if (a == MotionEvent.ACTION_DOWN) ((Raised) bg).pressed = true;
+                else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL)
+                    ((Raised) bg).pressed = false;
+                if (was != ((Raised) bg).pressed) v.invalidate();
+            }
+            return false;
+        }
+    };
+
+    private static Raised raise(View v, int base, float radius) {
+        Raised r = new Raised(base, d(radius));
+        v.setBackground(r);
+        v.setOnTouchListener(PRESS);
+        v.setClickable(true);
+        accentViews.add(v);
+        return r;
+    }
+
+    // ---- glyphs -------------------------------------------------------------
+    static final int SHUF = 0, PREV = 1, PLAY = 2, PAUSE = 3, NEXT = 4, LOOP = 5, LOOP1 = 6,
+            RADIO = 7, DOTS = 8, SEARCH = 9, CLEAR = 10, SPEAKER = 11, MUTE = 12, CLOSE = 13,
+            ARROW = 14, EQ = 15, NOTE = 16, DOT = 17;
+
+    private static void glyph(Canvas c, int kind, float cx, float cy, float size, int color,
+                              Paint fill, Paint stroke, float phase) {
+        float u = size / 24f;
+        float ox = cx - size / 2f, oy = cy - size / 2f;
+        fill.setColor(color);
+        stroke.setColor(color);
+        stroke.setStrokeWidth(Math.max(1.4f, 2f * u));
+        Path p = new Path();
+        switch (kind) {
+            case PLAY:
+                p.moveTo(ox + 7 * u, oy + 4.5f * u); p.lineTo(ox + 20 * u, oy + 12 * u);
+                p.lineTo(ox + 7 * u, oy + 19.5f * u); p.close();
+                c.drawPath(p, fill);
+                break;
+            case PAUSE:
+                c.drawRoundRect(new RectF(ox + 6 * u, oy + 5 * u, ox + 10.5f * u, oy + 19 * u), u, u, fill);
+                c.drawRoundRect(new RectF(ox + 13.5f * u, oy + 5 * u, ox + 18 * u, oy + 19 * u), u, u, fill);
+                break;
+            case NEXT:
+                p.moveTo(ox + 5 * u, oy + 5.5f * u); p.lineTo(ox + 15 * u, oy + 12 * u);
+                p.lineTo(ox + 5 * u, oy + 18.5f * u); p.close();
+                c.drawPath(p, fill);
+                c.drawRoundRect(new RectF(ox + 16.5f * u, oy + 5.5f * u, ox + 19 * u, oy + 18.5f * u), u, u, fill);
+                break;
+            case PREV:
+                p.moveTo(ox + 19 * u, oy + 5.5f * u); p.lineTo(ox + 9 * u, oy + 12 * u);
+                p.lineTo(ox + 19 * u, oy + 18.5f * u); p.close();
+                c.drawPath(p, fill);
+                c.drawRoundRect(new RectF(ox + 5 * u, oy + 5.5f * u, ox + 7.5f * u, oy + 18.5f * u), u, u, fill);
+                break;
+            case SHUF:
+                p.moveTo(ox + 3.5f * u, oy + 7 * u); p.lineTo(ox + 8 * u, oy + 7 * u);
+                p.lineTo(ox + 15 * u, oy + 17 * u); p.lineTo(ox + 18 * u, oy + 17 * u);
+                c.drawPath(p, stroke);
+                p.reset();
+                p.moveTo(ox + 3.5f * u, oy + 17 * u); p.lineTo(ox + 8 * u, oy + 17 * u);
+                p.lineTo(ox + 15 * u, oy + 7 * u); p.lineTo(ox + 18 * u, oy + 7 * u);
+                c.drawPath(p, stroke);
+                p.reset();
+                p.moveTo(ox + 17 * u, oy + 3.5f * u); p.lineTo(ox + 21.5f * u, oy + 7 * u);
+                p.lineTo(ox + 17 * u, oy + 10.5f * u); p.close();
+                c.drawPath(p, fill);
+                p.reset();
+                p.moveTo(ox + 17 * u, oy + 13.5f * u); p.lineTo(ox + 21.5f * u, oy + 17 * u);
+                p.lineTo(ox + 17 * u, oy + 20.5f * u); p.close();
+                c.drawPath(p, fill);
+                break;
+            case LOOP:
+            case LOOP1: {
+                c.drawRoundRect(new RectF(ox + 3.5f * u, oy + 7 * u, ox + 20.5f * u, oy + 17 * u),
+                        5 * u, 5 * u, stroke);
+                p.moveTo(ox + 13 * u, oy + 3.5f * u); p.lineTo(ox + 18 * u, oy + 7 * u);
+                p.lineTo(ox + 13 * u, oy + 10.5f * u); p.close();
+                c.drawPath(p, fill);
+                if (kind == LOOP1) {
+                    fill.setTextSize(9f * u);
+                    fill.setTypeface(Typeface.DEFAULT_BOLD);
+                    fill.setTextAlign(Paint.Align.CENTER);
+                    c.drawText("1", cx, oy + 15.2f * u, fill);
+                }
+                break;
+            }
+            case RADIO:
+                c.drawCircle(cx, cy, 2.3f * u, fill);
+                c.drawArc(new RectF(cx - 6 * u, cy - 6 * u, cx + 6 * u, cy + 6 * u), -50, 100, false, stroke);
+                c.drawArc(new RectF(cx - 6 * u, cy - 6 * u, cx + 6 * u, cy + 6 * u), 130, 100, false, stroke);
+                c.drawArc(new RectF(cx - 10 * u, cy - 10 * u, cx + 10 * u, cy + 10 * u), -45, 90, false, stroke);
+                c.drawArc(new RectF(cx - 10 * u, cy - 10 * u, cx + 10 * u, cy + 10 * u), 135, 90, false, stroke);
+                break;
+            case DOTS:
+                c.drawCircle(cx, oy + 5 * u, 2f * u, fill);
+                c.drawCircle(cx, cy, 2f * u, fill);
+                c.drawCircle(cx, oy + 19 * u, 2f * u, fill);
+                break;
+            case SEARCH:
+                c.drawCircle(ox + 10 * u, oy + 10 * u, 5.8f * u, stroke);
+                c.drawLine(ox + 14.4f * u, oy + 14.4f * u, ox + 20 * u, oy + 20 * u, stroke);
+                break;
+            case CLEAR: {
+                int dim = withAlpha(color, 0x55);
+                fill.setColor(dim);
+                c.drawCircle(cx, cy, 9 * u, fill);
+                stroke.setColor(0xFF0C0E12);
+                stroke.setStrokeWidth(Math.max(1.3f, 1.8f * u));
+                c.drawLine(ox + 8.5f * u, oy + 8.5f * u, ox + 15.5f * u, oy + 15.5f * u, stroke);
+                c.drawLine(ox + 15.5f * u, oy + 8.5f * u, ox + 8.5f * u, oy + 15.5f * u, stroke);
+                break;
+            }
+            case SPEAKER:
+            case MUTE:
+                p.moveTo(ox + 3 * u, oy + 9 * u); p.lineTo(ox + 7.5f * u, oy + 9 * u);
+                p.lineTo(ox + 13 * u, oy + 4.5f * u); p.lineTo(ox + 13 * u, oy + 19.5f * u);
+                p.lineTo(ox + 7.5f * u, oy + 15 * u); p.lineTo(ox + 3 * u, oy + 15 * u);
+                p.close();
+                c.drawPath(p, fill);
+                if (kind == SPEAKER) {
+                    c.drawArc(new RectF(ox + 8 * u, oy + 7.5f * u, ox + 18 * u, oy + 16.5f * u), -50, 100, false, stroke);
+                    c.drawArc(new RectF(ox + 6 * u, oy + 4 * u, ox + 21 * u, oy + 20 * u), -50, 100, false, stroke);
+                } else {
+                    c.drawLine(ox + 16 * u, oy + 9 * u, ox + 22 * u, oy + 15 * u, stroke);
+                    c.drawLine(ox + 22 * u, oy + 9 * u, ox + 16 * u, oy + 15 * u, stroke);
+                }
+                break;
+            case CLOSE:
+                c.drawLine(ox + 6.5f * u, oy + 6.5f * u, ox + 17.5f * u, oy + 17.5f * u, stroke);
+                c.drawLine(ox + 17.5f * u, oy + 6.5f * u, ox + 6.5f * u, oy + 17.5f * u, stroke);
+                break;
+            case ARROW:
+                p.moveTo(ox + 6 * u, oy + 9 * u); p.lineTo(cx, oy + 15 * u); p.lineTo(ox + 18 * u, oy + 9 * u);
+                c.drawPath(p, stroke);
+                break;
+            case EQ: {
+                float t = phase;
+                for (int i = 0; i < 3; i++) {
+                    float hgt = 6f + 10f * (0.5f + 0.5f * (float) Math.sin(t * (2.2f + i * 0.9f) + i * 1.7f));
+                    float bx = ox + (5 + i * 5.6f) * u;
+                    c.drawRoundRect(new RectF(bx, oy + (20 - hgt) * u, bx + 3.4f * u, oy + 20 * u), u, u, fill);
+                }
+                break;
+            }
+            case NOTE:
+                c.drawCircle(ox + 8.5f * u, oy + 17.5f * u, 3.6f * u, fill);
+                c.drawLine(ox + 11.7f * u, oy + 17.5f * u, ox + 11.7f * u, oy + 5 * u, stroke);
+                p.moveTo(ox + 11.7f * u, oy + 5 * u); p.lineTo(ox + 18 * u, oy + 8 * u);
+                p.lineTo(ox + 18 * u, oy + 12 * u); p.lineTo(ox + 11.7f * u, oy + 9 * u);
+                p.close();
+                c.drawPath(p, fill);
+                break;
+            case DOT:
+            default:
+                c.drawCircle(cx, cy, 4.2f * u, fill);
+                break;
+        }
+        fill.setTextSize(10f);
+    }
+
+    private static final class Icon extends View {
+        int kind;
+        int color = TEXT;
+        boolean useAccent;
+        float scale = 0.56f;
+        boolean animate;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Icon(Activity a, int kind) {
+            super(a);
+            this.kind = kind;
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+            fill.setStyle(Paint.Style.FILL);
+        }
+
+        void set(int kind, int color, boolean useAccent) {
+            if (this.kind != kind || this.color != color || this.useAccent != useAccent) {
+                this.kind = kind; this.color = color; this.useAccent = useAccent;
+                invalidate();
+            }
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float s = Math.min(getWidth(), getHeight()) * scale;
+            float phase = (System.currentTimeMillis() % 100000L) / 1000f;
+            glyph(c, kind, getWidth() / 2f, getHeight() / 2f, s, useAccent ? accent : color,
+                    fill, stroke, phase);
+            if (animate && isShown()) postInvalidateOnAnimation();
+        }
+    }
+
+    private static final class CoverView extends View {
+        private Bitmap bmp;
+        String url = "";
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float radiusUnits;
+
+        CoverView(Activity a, float radiusUnits) {
+            super(a);
+            this.radiusUnits = radiusUnits;
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        void set(String u) {
+            if (u == null) u = "";
+            if (u.equals(url) && (bmp != null || u.length() == 0)) return;
+            url = u;
+            bmp = u.length() > 0 ? Covers.get(u) : null;
+            if (bmp == null && u.length() > 0) Covers.request(u);
+            invalidate();
+        }
+
+        void refresh() {
+            if (bmp == null && url.length() > 0) {
+                bmp = Covers.get(url);
+                if (bmp != null) invalidate();
+            }
+        }
+
+        Bitmap bitmap() { return bmp; }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            float r = d(radiusUnits);
+            RectF rect = new RectF(0, 0, w, h);
+            if (bmp != null) {
+                Path clip = new Path();
+                clip.addRoundRect(rect, r, r, Path.Direction.CW);
+                c.save();
+                c.clipPath(clip);
+                c.drawBitmap(bmp, null, new Rect(0, 0, (int) w, (int) h), paint);
+                c.restore();
+            } else {
+                fill.setShader(new LinearGradient(0, 0, w, h, 0xFF2A313D, 0xFF181C23,
+                        Shader.TileMode.CLAMP));
+                c.drawRoundRect(rect, r, r, fill);
+                Paint f2 = new Paint(Paint.ANTI_ALIAS_FLAG);
+                glyph(c, NOTE, w / 2f, h / 2f, Math.min(w, h) * 0.52f, 0xFF6C7686, f2, stroke, 0f);
+            }
+        }
+    }
+
+    // ---- covers -------------------------------------------------------------
+    private static final class Covers {
+        private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(180);
+        private static final ExecutorService pool = Executors.newFixedThreadPool(3);
+        private static final HashSet<String> busy = new HashSet<String>();
+        private static final HashSet<String> failed = new HashSet<String>();
+        private static boolean posted;
+
+        static Bitmap get(String url) { return cache.get(url); }
+
+        static void request(final String url) {
+            if (!url.startsWith("https://")) return;
+            synchronized (busy) {
+                if (busy.contains(url) || failed.contains(url)) return;
+                busy.add(url);
+            }
+            pool.execute(new Runnable() {
+                public void run() {
+                    Bitmap b = null;
+                    try { b = fetch(url); } catch (Throwable ignored) { }
+                    synchronized (busy) {
+                        busy.remove(url);
+                        if (b == null) failed.add(url);
+                    }
+                    if (b != null) cache.put(url, b);
+                    if (main != null) main.post(new Runnable() { public void run() { changed(); } });
+                }
+            });
+        }
+
+        static void changed() {
+            if (posted || main == null) return;
+            posted = true;
+            main.postDelayed(new Runnable() {
+                public void run() {
+                    posted = false;
+                    onCoversChanged();
+                }
+            }, 90);
+        }
+
+        private static byte[] readAll(InputStream in, int cap) throws Exception {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > cap) throw new Exception("too big");
+            }
+            in.close();
+            return out.toByteArray();
+        }
+
+        private static Bitmap fetch(String url) throws Exception {
+            File dir = new File(app.getCacheDir(), "lt_dex_cv");
+            dir.mkdirs();
+            File f = new File(dir, Integer.toHexString(url.hashCode()) + ".jpg");
+            byte[] data = null;
+            if (f.exists() && f.length() > 100) {
+                try { data = readAll(new FileInputStream(f), 700000); } catch (Throwable ignored) { }
+            }
+            if (data == null) {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0");
+                if (c.getResponseCode() != 200) return null;
+                data = readAll(c.getInputStream(), 700000);
+                try {
+                    FileOutputStream o = new FileOutputStream(f);
+                    o.write(data);
+                    o.close();
+                } catch (Throwable ignored) { }
+            }
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            int side = Math.min(o.outWidth, o.outHeight);
+            if (side <= 0) return null;
+            int sample = 1;
+            while (side / (sample * 2) >= 160) sample *= 2;
+            o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            Bitmap raw = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            if (raw == null) return null;
+            int s = Math.min(raw.getWidth(), raw.getHeight());
+            Bitmap sq = Bitmap.createBitmap(raw, (raw.getWidth() - s) / 2, (raw.getHeight() - s) / 2, s, s);
+            return Bitmap.createScaledBitmap(sq, 128, 128, true);
+        }
+    }
+
+    // ---- slim bar -------------------------------------------------------------
+    private interface SlimListener {
+        void onStart();
+        void onChange(int value, boolean user);
+        void onStop(int value);
+    }
+
+    private static final class Slim extends View {
+        int max = 1000;
+        int progress;
+        boolean dragging;
+        SlimListener listener;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Slim(Activity a) { super(a); }
+
+        void setProgressValue(int v) {
+            v = Math.max(0, Math.min(max, v));
+            if (v != progress) { progress = v; invalidate(); }
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            float th = Math.max(3f, d(3.6f));
+            float pad = d(6);
+            float cy = h / 2f;
+            float l = pad, r = w - pad;
+            paint.setColor(0x33FFFFFF);
+            c.drawRoundRect(new RectF(l, cy - th / 2, r, cy + th / 2), th, th, paint);
+            float x = l + (r - l) * progress / (float) max;
+            paint.setColor(accent);
+            c.drawRoundRect(new RectF(l, cy - th / 2, Math.max(l + th, x), cy + th / 2), th, th, paint);
+            paint.setColor(0xFFF4FFFA);
+            c.drawCircle(x, cy, dragging ? d(5.6f) : d(4.2f), paint);
+        }
+
+        private int valueAt(float x) {
+            float pad = d(6);
+            float f = (x - pad) / Math.max(1f, getWidth() - 2 * pad);
+            return Math.max(0, Math.min(max, Math.round(f * max)));
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                dragging = true;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                progress = valueAt(e.getX());
+                if (listener != null) { listener.onStart(); listener.onChange(progress, true); }
+                invalidate();
+                return true;
+            }
+            if (a == MotionEvent.ACTION_MOVE && dragging) {
+                progress = valueAt(e.getX());
+                if (listener != null) listener.onChange(progress, true);
+                invalidate();
+                return true;
+            }
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && dragging) {
+                dragging = false;
+                progress = valueAt(e.getX());
+                if (listener != null) listener.onStop(progress);
+                invalidate();
+                return true;
+            }
+            return true;
+        }
+    }
+
+    private static final class Logo extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Logo(Activity a) {
+            super(a);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            float r = d(11);
+            paint.setShader(new LinearGradient(0, 0, w, h, scaleRgb(accent, 1.1f), scaleRgb(accent, 0.55f),
+                    Shader.TileMode.CLAMP));
+            c.drawRoundRect(new RectF(0, 0, w, h), r, r, paint);
+            paint.setShader(null);
+            Paint f2 = new Paint(Paint.ANTI_ALIAS_FLAG);
+            glyph(c, NOTE, w / 2f, h / 2f, Math.min(w, h) * 0.6f, 0xFF08221A, f2, stroke, 0f);
+        }
+    }
+
+    // ---- small view helpers ----------------------------------------------------
+    private static LinearLayout.LayoutParams lp(int w, int h, float weight) {
+        return new LinearLayout.LayoutParams(w, h, weight);
+    }
+
+    private static LinearLayout.LayoutParams lpm(int w, int h, float weight, float l, float t, float r, float b) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h, weight);
+        p.setMargins(d(l), d(t), d(r), d(b));
+        return p;
+    }
+
+    private static TextView tv(Activity a, String s, float units, int color, boolean bold) {
+        TextView t = new TextView(a);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(units));
+        t.setTextColor(color);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setIncludeFontPadding(false);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private static TextView button(Activity a, String label, float units, float padH, float padV,
+                                   float radius, final String action) {
+        TextView t = tv(a, label, units, TEXT, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(d(padH), d(padV), d(padH), d(padV + 2));
+        raise(t, buttonBase(), radius);
+        if (action != null) {
+            t.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { act(action, ""); }
+            });
+        }
+        return t;
+    }
+
+    private static Icon iconButton(Activity a, int kind, float box, float radius, final String action) {
+        Icon i = new Icon(a, kind);
+        raise(i, buttonBase(), radius);
+        i.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act(action, ""); }
+        });
+        return i;
+    }
+
+    // ---- show / hide ------------------------------------------------------------
     private static Activity findActivity() {
         try {
             Class<?> at = Class.forName("android.app.ActivityThread");
@@ -153,71 +861,22 @@ public final class UiBridge {
         return null;
     }
 
-    private static int dp(Activity a, float v) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
-                a.getResources().getDisplayMetrics());
-    }
-
-    private static GradientDrawable rounded(Activity a, int color, float radiusDp, int stroke) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(a, radiusDp));
-        if (stroke != 0) d.setStroke(Math.max(1, dp(a, 1)), stroke);
-        return d;
-    }
-
-    private static TextView text(Activity a, String s, float sp, int color, boolean bold) {
-        TextView t = new TextView(a);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
-        t.setSingleLine(true);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        return t;
-    }
-
-    private static TextView chip(Activity a, String label, final String action) {
-        TextView t = text(a, label, 11, TEXT, true);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(a, 9), dp(a, 6), dp(a, 9), dp(a, 6));
-        t.setBackground(rounded(a, CHIP, 12, 0));
-        if (action != null) {
-            t.setClickable(true);
-            t.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { act(action, ""); }
-            });
-        }
-        return t;
-    }
-
-    private static LinearLayout.LayoutParams lp(int w, int h, float weight) {
-        return new LinearLayout.LayoutParams(w, h, weight);
-    }
-
-    // ---- build -------------------------------------------------------------
     private static void showUi() {
         try {
             Activity a = findActivity();
             if (a == null) return;
             if (card != null && hostActivity == a) {
                 card.setVisibility(View.VISIBLE);
+                ensureGeometry();
                 applyState(lastState);
                 return;
             }
             if (card != null) removeCard();
             hostActivity = a;
-            build(a);
-            ViewGroup content = (ViewGroup) a.findViewById(android.R.id.content);
-            if (content == null) content = (ViewGroup) a.getWindow().getDecorView();
-            android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
-            int w = Math.max(dp(a, 300), Math.min(dp(a, 470), (int) (dm.widthPixels * 0.46f)));
-            w = Math.min(w, dm.widthPixels - dp(a, 16));
-            int h = Math.min(dp(a, 330), (int) (dm.heightPixels * 0.90f));
-            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(w, h, Gravity.CENTER);
-            content.addView(card, p);
+            buildCard(a);
             applyRows(lastRows);
             applyState(lastState);
+            act("look", String.valueOf(look));
         } catch (Throwable t) {
             showToast("LeviTunes Dex UI error: " + t);
         }
@@ -225,10 +884,14 @@ public final class UiBridge {
 
     private static void removeCard() {
         try {
+            if (accentAnim != null) accentAnim.cancel();
             if (card != null && card.getParent() instanceof ViewGroup)
                 ((ViewGroup) card.getParent()).removeView(card);
         } catch (Throwable ignored) { }
         card = null;
+        menuLayer = null;
+        menuSig = "";
+        accentViews.clear();
     }
 
     private static void hideUi() {
@@ -244,54 +907,145 @@ public final class UiBridge {
         } catch (Throwable ignored) { }
     }
 
+    /** Card size and place from the native panel rect (permille of the screen). */
+    private static void ensureGeometry() {
+        Activity a = hostActivity;
+        if (a == null || card == null) return;
+        android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
+        int w = Math.round(dm.widthPixels * gw / 1000f);
+        int h = Math.round(dm.heightPixels * gh / 1000f);
+        float dens = dm.density;
+        w = Math.max(w, Math.round(300 * dens));
+        h = Math.max(h, Math.round(230 * dens));
+        w = Math.min(w, dm.widthPixels);
+        h = Math.min(h, dm.heightPixels);
+        float newU = Math.min(w / 560f, h / 410f);
+        newU = Math.max(newU, dens * 0.62f);
+        if (builtLook != look || Math.abs(newU - U) / U > 0.04f) {
+            // scale or look changed: build again at the new size
+            removeCard();
+            U = newU;
+            buildCard(a);
+            applyRows(lastRows);
+            applyState(lastState);
+            return;
+        }
+        int x = Math.round(dm.widthPixels * gx / 1000f);
+        int y = Math.round(dm.heightPixels * gy / 1000f);
+        x = Math.max(0, Math.min(x, dm.widthPixels - w));
+        y = Math.max(0, Math.min(y, dm.heightPixels - h));
+        if (card.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) card.getLayoutParams();
+            if (p.width != w || p.height != h || p.leftMargin != x || p.topMargin != y) {
+                p.width = w; p.height = h; p.leftMargin = x; p.topMargin = y;
+                card.setLayoutParams(p);
+            }
+        }
+    }
+
+    private static void buildCard(Activity a) {
+        android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
+        int w = Math.min(dm.widthPixels, Math.max(Math.round(dm.widthPixels * gw / 1000f), Math.round(300 * dm.density)));
+        int h = Math.min(dm.heightPixels, Math.max(Math.round(dm.heightPixels * gh / 1000f), Math.round(230 * dm.density)));
+        U = Math.max(Math.min(w / 560f, h / 410f), dm.density * 0.62f);
+        builtLook = look;
+        builtW = w;
+        builtH = h;
+        accentViews.clear();
+        build(a);
+        ViewGroup content = (ViewGroup) a.findViewById(android.R.id.content);
+        if (content == null) content = (ViewGroup) a.getWindow().getDecorView();
+        int x = Math.max(0, Math.min(Math.round(dm.widthPixels * gx / 1000f), dm.widthPixels - w));
+        int y = Math.max(0, Math.min(Math.round(dm.heightPixels * gy / 1000f), dm.heightPixels - h));
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(w, h, Gravity.TOP | Gravity.LEFT);
+        p.leftMargin = x;
+        p.topMargin = y;
+        content.addView(card, p);
+    }
+
+    // ---- build the card -----------------------------------------------------------
     private static void build(final Activity a) {
         card = new FrameLayout(a);
         card.setClickable(true);   // the card swallows its own touches
         LinearLayout root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(a, 10), dp(a, 8), dp(a, 10), dp(a, 8));
-        root.setBackground(rounded(a, CARD, 18, 0x33FFFFFF));
+        root.setPadding(d(14), d(11), d(14), d(12));
+        root.setBackground(new Rim(d(20)));
+        accentViews.add(root);
         card.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // header
+        // ---- header
         LinearLayout header = new LinearLayout(a);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
+        Logo logo = new Logo(a);
+        accentViews.add(logo);
+        header.addView(logo, lpm(d(38), d(38), 0f, 0, 0, 10, 0));
         LinearLayout titles = new LinearLayout(a);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(text(a, "LeviTunes", 16, TEXT, true));
-        subtitleView = text(a, "", 10, MUTED, false);
-        titles.addView(subtitleView);
+        titles.addView(tv(a, "LeviTunes", 17, TEXT, true));
+        subtitleView = tv(a, "", 9.5f, MUTED, true);
+        subtitleView.setLetterSpacing(0.08f);
+        titles.addView(subtitleView, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 2, 0, 0));
         header.addView(titles, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        chipView = chip(a, "Idle", null);
-        header.addView(chipView, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
-        closeView = chip(a, "X", "hide");
-        LinearLayout.LayoutParams cl = lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f);
-        cl.leftMargin = dp(a, 6);
-        header.addView(closeView, cl);
+
+        LinearLayout pill = new LinearLayout(a);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(d(9), d(5), d(11), d(5));
+        pill.setBackground(new Surface(d(13), 1));
+        pillDot = new Icon(a, DOT);
+        pillDot.scale = 0.9f;
+        pillDot.useAccent = true;
+        accentViews.add(pillDot);
+        pill.addView(pillDot, lpm(d(9), d(9), 0f, 0, 0, 5, 0));
+        pillText = tv(a, "Idle", 11, TEXT, true);
+        pill.addView(pillText);
+        header.addView(pill, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 0, 7, 0));
+
+        lookBtn = button(a, look == 0 ? "Classic" : (look == 1 ? "Glass" : "Blur"), 10.5f, 9, 5, 12, null);
+        lookBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { cycleLook(); }
+        });
+        header.addView(lookBtn, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 0, 7, 0));
+
+        Icon close = iconButton(a, CLOSE, 30, 15, "hide");
+        header.addView(close, lp(d(30), d(30), 0f));
         root.addView(header, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
 
-        // search row
+        // ---- search row
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(a, 6), 0, dp(a, 6));
+        LinearLayout field = new LinearLayout(a);
+        field.setOrientation(LinearLayout.HORIZONTAL);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setBackground(new Surface(d(13), 0));
+        field.setPadding(d(8), 0, d(6), 0);
+        Icon mag = new Icon(a, SEARCH);
+        mag.color = MUTED;
+        field.addView(mag, lp(d(20), d(20), 0f));
         searchBox = new EditText(a);
         searchBox.setSingleLine(true);
-        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(12.5f));
         searchBox.setTextColor(TEXT);
-        searchBox.setHintTextColor(MUTED);
+        searchBox.setHintTextColor(0xFF6F7888);
+        searchBox.setBackground(null);
+        searchBox.setIncludeFontPadding(false);
+        searchBox.setPadding(d(7), 0, d(4), 0);
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchBox.setBackground(rounded(a, 0x40000000, 14, 0));
-        searchBox.setPadding(dp(a, 12), dp(a, 6), dp(a, 12), dp(a, 6));
+        searchBox.setHorizontallyScrolling(true);
         searchBox.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int st, int c, int af) { }
             public void onTextChanged(CharSequence s, int st, int b, int c) { }
             public void afterTextChanged(android.text.Editable e) {
+                if (clearIcon != null)
+                    clearIcon.setVisibility(e != null && e.length() > 0 ? View.VISIBLE : View.GONE);
                 if (!applyingText) act("type", e == null ? "" : e.toString());
             }
         });
@@ -301,29 +1055,63 @@ public final class UiBridge {
                 return true;
             }
         });
-        row.addView(searchBox, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        sourceView = chip(a, "All music", "src");
-        LinearLayout.LayoutParams sl = lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f);
-        sl.leftMargin = dp(a, 6);
-        row.addView(sourceView, sl);
-        actionView = chip(a, "Sort", null);
-        actionView.setOnClickListener(new View.OnClickListener() {
+        field.addView(searchBox, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        clearIcon = new Icon(a, CLEAR);
+        clearIcon.color = MUTED;
+        clearIcon.scale = 0.7f;
+        clearIcon.setVisibility(View.GONE);
+        clearIcon.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                searchBox.setText("");
+                act("submit", "");
+            }
+        });
+        field.addView(clearIcon, lp(d(24), d(24), 0f));
+        row.addView(field, lp(0, d(36), 1f));
+
+        LinearLayout src = new LinearLayout(a);
+        src.setOrientation(LinearLayout.HORIZONTAL);
+        src.setGravity(Gravity.CENTER_VERTICAL);
+        src.setPadding(d(10), 0, d(6), d(2));
+        raise(src, buttonBase(), 13);
+        srcDot = new Icon(a, DOT);
+        srcDot.useAccent = true;
+        srcDot.scale = 0.9f;
+        accentViews.add(srcDot);
+        src.addView(srcDot, lpm(d(9), d(9), 0f, 0, 0, 5, 0));
+        sourceText = tv(a, "All music", 11.5f, TEXT, true);
+        src.addView(sourceText);
+        Icon arrow = new Icon(a, ARROW);
+        arrow.color = MUTED;
+        arrow.scale = 0.8f;
+        src.addView(arrow, lp(d(16), d(16), 0f));
+        src.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act("src", ""); }
+        });
+        row.addView(src, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(36), 0f, 7, 0, 0, 0));
+
+        actionText = button(a, "Search", 11.5f, 12, 0, 13, null);
+        actionText.setGravity(Gravity.CENTER);
+        actionText.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { submitSearch(); }
         });
-        LinearLayout.LayoutParams al = lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f);
-        al.leftMargin = dp(a, 6);
-        row.addView(actionView, al);
-        root.addView(row, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+        row.addView(actionText, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(36), 0f, 7, 0, 0, 0));
+        root.addView(row, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 9, 0, 7));
 
-        // list
+        // ---- list
         adapter = new RowAdapter(a);
         listView = new ListView(a);
         listView.setAdapter(adapter);
         listView.setDivider(null);
-        listView.setBackground(rounded(a, 0x33000000, 14, 0));
+        listView.setDividerHeight(0);
+        listView.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        listView.setCacheColorHint(Color.TRANSPARENT);
+        listView.setVerticalScrollBarEnabled(false);
+        listView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        listView.setBackground(new Surface(d(14), 0));
+        listView.setPadding(0, d(3), 0, d(3));
+        listView.setClipToPadding(false);
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                 act("row", String.valueOf(pos));
@@ -331,84 +1119,109 @@ public final class UiBridge {
         });
         root.addView(listView, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // now playing strip
+        // ---- now playing strip
         LinearLayout strip = new LinearLayout(a);
         strip.setOrientation(LinearLayout.VERTICAL);
-        strip.setPadding(dp(a, 8), dp(a, 6), dp(a, 8), dp(a, 4));
-        strip.setBackground(rounded(a, 0x22FFFFFF, 14, 0));
+        strip.setPadding(d(10), d(8), d(10), d(9));
+        strip.setBackground(new Surface(d(15), 1));
+
         LinearLayout nowRow = new LinearLayout(a);
         nowRow.setOrientation(LinearLayout.HORIZONTAL);
         nowRow.setGravity(Gravity.CENTER_VERTICAL);
+        nowCover = new CoverView(a, 9);
+        nowRow.addView(nowCover, lpm(d(40), d(40), 0f, 0, 0, 9, 0));
         LinearLayout names = new LinearLayout(a);
         names.setOrientation(LinearLayout.VERTICAL);
-        titleView = text(a, "Choose a song", 13, TEXT, true);
-        artistView = text(a, "LeviTunes", 11, MUTED, false);
+        titleView = tv(a, "Choose a song", 14, TEXT, true);
+        artistView = tv(a, "LeviTunes", 10.5f, MUTED, false);
         names.addView(titleView);
-        names.addView(artistView);
+        names.addView(artistView, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 3, 0, 0));
         nowRow.addView(names, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        saveView = chip(a, "SAVE", "save");
-        saveView.setVisibility(View.GONE);
-        nowRow.addView(saveView, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+        saveBtn = button(a, "SAVE", 9.5f, 8, 5, 10, "save");
+        saveBtn.setVisibility(View.GONE);
+        nowRow.addView(saveBtn, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 5, 0, 0, 0));
+        lyrBtn = button(a, "LYRICS", 9.5f, 8, 5, 10, "lyr");
+        nowRow.addView(lyrBtn, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 5, 0, 0, 0));
+        radioBtn = button(a, "RADIO", 9.5f, 8, 5, 10, "radio");
+        nowRow.addView(radioBtn, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 5, 0, 0, 0));
         strip.addView(nowRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
 
         LinearLayout seekRow = new LinearLayout(a);
         seekRow.setOrientation(LinearLayout.HORIZONTAL);
         seekRow.setGravity(Gravity.CENTER_VERTICAL);
-        seekBar = new SeekBar(a);
-        seekBar.setMax(1000);
-        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) { }
-            public void onStartTrackingTouch(SeekBar s) { seeking = true; }
-            public void onStopTrackingTouch(SeekBar s) {
-                seeking = false;
-                act("seek", String.valueOf(s.getProgress()));
-            }
-        });
-        seekRow.addView(seekBar, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        timeView = text(a, "0:00 / 0:00", 10, MUTED, false);
-        seekRow.addView(timeView, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
-        strip.addView(seekRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+        curTime = tv(a, "0:00", 9.5f, MUTED, false);
+        seekRow.addView(curTime);
+        seekBar = new Slim(a);
+        seekBar.max = 1000;
+        seekBar.listener = new SlimListener() {
+            public void onStart() { seeking = true; }
+            public void onChange(int v, boolean user) { }
+            public void onStop(int v) { seeking = false; act("seek", String.valueOf(v)); }
+        };
+        accentViews.add(seekBar);
+        seekRow.addView(seekBar, lpm(0, d(20), 1f, 4, 0, 4, 0));
+        durTime = tv(a, "0:00", 9.5f, MUTED, false);
+        seekRow.addView(durTime);
+        strip.addView(seekRow, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 5, 0, 3));
 
         LinearLayout ctl = new LinearLayout(a);
         ctl.setOrientation(LinearLayout.HORIZONTAL);
         ctl.setGravity(Gravity.CENTER_VERTICAL);
-        shufView = chip(a, "SHUF", "shuf");
-        prevView = chip(a, "PREV", "prev");
-        playView = chip(a, "PLAY", "play");
-        nextView = chip(a, "NEXT", "next");
-        loopView = chip(a, "LOOP", "loop");
-        radioView = chip(a, "RADIO", "radio");
-        TextView[] all = {shufView, prevView, playView, nextView, loopView, radioView};
-        for (int i = 0; i < all.length; i++) {
-            LinearLayout.LayoutParams p = lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            p.leftMargin = dp(a, 2);
-            p.rightMargin = dp(a, 2);
-            ctl.addView(all[i], p);
-        }
-        playView.setBackground(rounded(a, ACCENT, 12, 0));
-        playView.setTextColor(0xFF08261A);
+        shufIcon = iconButton(a, SHUF, 34, 12, "shuf");
+        Icon prev = iconButton(a, PREV, 34, 12, "prev");
+        playIcon = new Icon(a, PLAY);
+        playIcon.scale = 0.5f;
+        playIcon.color = 0xFF08221A;
+        Raised pr = raise(playIcon, buttonBase(), 20);
+        pr.filled = true;
+        playIcon.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act("play", ""); }
+        });
+        Icon next = iconButton(a, NEXT, 34, 12, "next");
+        loopIcon = iconButton(a, LOOP, 34, 12, "loop");
+        ctl.addView(shufIcon, lpm(d(36), d(32), 0f, 0, 0, 6, 0));
+        ctl.addView(prev, lpm(d(36), d(32), 0f, 0, 0, 6, 0));
+        ctl.addView(playIcon, lpm(d(46), d(38), 0f, 0, 0, 6, 0));
+        ctl.addView(next, lpm(d(36), d(32), 0f, 0, 0, 6, 0));
+        ctl.addView(loopIcon, lpm(d(36), d(32), 0f, 0, 0, 10, 0));
+        speakerIcon = new Icon(a, SPEAKER);
+        speakerIcon.color = MUTED;
+        speakerIcon.scale = 0.7f;
+        speakerIcon.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act("mute", ""); }
+        });
+        ctl.addView(speakerIcon, lp(d(26), d(26), 0f));
+        volumeBar = new Slim(a);
+        volumeBar.max = 100;
+        volumeBar.progress = 80;
+        volumeBar.listener = new SlimListener() {
+            public void onStart() { volumeDragging = true; }
+            public void onChange(int v, boolean user) {
+                if (user) { lastUserVolumeMs = System.currentTimeMillis(); act("vol", String.valueOf(v)); }
+            }
+            public void onStop(int v) { volumeDragging = false; }
+        };
+        accentViews.add(volumeBar);
+        ctl.addView(volumeBar, lp(0, d(24), 1f));
         strip.addView(ctl, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+        root.addView(strip, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 8, 0, 0));
+    }
 
-        volumeBar = new SeekBar(a);
-        volumeBar.setMax(100);
-        volumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) {
-                if (user) { lastUserVolumeMs = System.currentTimeMillis(); act("vol", String.valueOf(p)); }
-            }
-            public void onStartTrackingTouch(SeekBar s) { volumeDragging = true; }
-            public void onStopTrackingTouch(SeekBar s) { volumeDragging = false; }
-        });
-        strip.addView(volumeBar, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
-        LinearLayout.LayoutParams stripLp = lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f);
-        stripLp.topMargin = dp(a, 6);
-        root.addView(strip, stripLp);
+    private static void cycleLook() {
+        look = (look + 1) % 3;
+        try {
+            app.getSharedPreferences("levitunes_dexui", 0).edit().putInt("look", look).apply();
+        } catch (Throwable ignored) { }
+        act("look", String.valueOf(look));
+        ensureGeometry();   // builds again with the new look
     }
 
     private static void submitSearch() {
@@ -424,11 +1237,20 @@ public final class UiBridge {
         } catch (Throwable ignored) { }
     }
 
-    // ---- rows --------------------------------------------------------------
+    // ---- rows -----------------------------------------------------------------
+    private static final class RowHolder {
+        TextView title, sub;
+        CoverView cover;
+        Icon eq, dots;
+        RowBg bg;
+        boolean sel;
+    }
+
     private static final class RowAdapter extends BaseAdapter {
         final Activity a;
         String[] title = new String[0];
         String[] sub = new String[0];
+        String[] cov = new String[0];
         boolean[] sel = new boolean[0];
 
         RowAdapter(Activity act) { a = act; }
@@ -438,37 +1260,59 @@ public final class UiBridge {
         public long getItemId(int i) { return i; }
 
         public View getView(final int position, View convert, ViewGroup parent) {
-            LinearLayout row;
-            if (convert instanceof LinearLayout) {
-                row = (LinearLayout) convert;
-            } else {
-                row = new LinearLayout(a);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(a, 10), dp(a, 5), dp(a, 2), dp(a, 5));
+            RowHolder h;
+            View root = convert;
+            if (root == null || !(root.getTag() instanceof RowHolder)) {
+                FrameLayout outer = new FrameLayout(a);
+                outer.setPadding(d(5), d(1.5f), d(5), d(1.5f));
+                LinearLayout inner = new LinearLayout(a);
+                inner.setOrientation(LinearLayout.HORIZONTAL);
+                inner.setGravity(Gravity.CENTER_VERTICAL);
+                inner.setPadding(d(9), d(4), d(2), d(4));
+                h = new RowHolder();
+                h.bg = new RowBg();
+                inner.setBackground(h.bg);
+                h.cover = new CoverView(a, 8);
+                inner.addView(h.cover, lpm(d(36), d(36), 0f, 0, 0, 10, 0));
                 LinearLayout col = new LinearLayout(a);
                 col.setOrientation(LinearLayout.VERTICAL);
-                col.addView(text(a, "", 13, TEXT, false));
-                col.addView(text(a, "", 10, MUTED, false));
-                row.addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                TextView dots = text(a, "...", 16, MUTED, true);
-                dots.setGravity(Gravity.CENTER);
-                dots.setPadding(dp(a, 12), dp(a, 4), dp(a, 12), dp(a, 4));
-                row.addView(dots, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+                h.title = tv(a, "", 13.5f, TEXT, false);
+                h.sub = tv(a, "", 10, MUTED, false);
+                col.addView(h.title);
+                col.addView(h.sub, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 3, 0, 0));
+                inner.addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                h.eq = new Icon(a, EQ);
+                h.eq.useAccent = true;
+                h.eq.animate = true;
+                h.eq.scale = 0.9f;
+                inner.addView(h.eq, lpm(d(22), d(22), 0f, 0, 0, 2, 0));
+                h.dots = new Icon(a, DOTS);
+                h.dots.color = MUTED;
+                h.dots.scale = 0.62f;
+                inner.addView(h.dots, lp(d(32), d(38), 0f));
+                outer.addView(inner, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, d(44)));
+                outer.setTag(h);
+                root = outer;
+            } else {
+                h = (RowHolder) root.getTag();
             }
-            LinearLayout col = (LinearLayout) row.getChildAt(0);
-            TextView t = (TextView) col.getChildAt(0);
-            TextView s = (TextView) col.getChildAt(1);
-            t.setText(title[position]);
-            s.setText(sub[position]);
-            t.setTextColor(sel[position] ? ACCENT : TEXT);
-            row.setBackgroundColor(sel[position] ? 0x1AFFFFFF : Color.TRANSPARENT);
-            View dots = row.getChildAt(1);
-            dots.setOnClickListener(new View.OnClickListener() {
+            h.sel = sel[position];
+            h.bg.sel = h.sel;
+            h.title.setText(title[position]);
+            h.sub.setText(sub[position]);
+            h.title.setTextColor(h.sel ? accent : TEXT);
+            h.title.setTypeface(h.sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            h.eq.setVisibility(h.sel ? View.VISIBLE : View.GONE);
+            h.eq.animate = h.sel && playing;
+            if (h.eq.animate) h.eq.postInvalidateOnAnimation();
+            h.cover.set(cov[position]);
+            ((View) h.title.getParent().getParent()).invalidate();
+            h.dots.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { act("rowmenu", String.valueOf(position)); }
             });
-            return row;
+            return root;
         }
     }
 
@@ -481,23 +1325,97 @@ public final class UiBridge {
             int n = arr.length();
             String[] t = new String[n];
             String[] s = new String[n];
+            String[] c = new String[n];
             boolean[] sel = new boolean[n];
             for (int i = 0; i < n; i++) {
                 JSONObject o = arr.getJSONObject(i);
                 t[i] = o.optString("t", "");
                 s[i] = o.optString("a", "");
+                c[i] = o.optString("c", "");
                 sel[i] = o.optInt("s", 0) != 0;
             }
             int first = listView.getFirstVisiblePosition();
             adapter.title = t;
             adapter.sub = s;
+            adapter.cov = c;
             adapter.sel = sel;
             adapter.notifyDataSetChanged();
             if (first > 0 && first < n) listView.setSelection(first);
         } catch (Throwable ignored) { }
     }
 
-    // ---- state -------------------------------------------------------------
+    // ---- accent from the cover ---------------------------------------------------
+    private static int accentFrom(Bitmap b) {
+        try {
+            Bitmap s = Bitmap.createScaledBitmap(b, 24, 24, true);
+            float sx = 0, sy = 0, sw = 0, ss = 0;
+            float[] hsv = new float[3];
+            for (int y = 0; y < 24; y++) {
+                for (int x = 0; x < 24; x++) {
+                    Color.colorToHSV(s.getPixel(x, y), hsv);
+                    float wgt = hsv[1] * hsv[2] * hsv[2];
+                    if (hsv[2] < 0.18f) wgt = 0;
+                    double rad = Math.toRadians(hsv[0]);
+                    sx += Math.cos(rad) * wgt;
+                    sy += Math.sin(rad) * wgt;
+                    sw += wgt;
+                    ss += hsv[1] * wgt;
+                }
+            }
+            if (sw < 1.2f) return MINT;   // grey or dark cover
+            float hue = (float) Math.toDegrees(Math.atan2(sy, sx));
+            if (hue < 0) hue += 360f;
+            float sat = Math.max(0.45f, Math.min(0.85f, ss / sw * 1.15f));
+            return Color.HSVToColor(new float[] {hue, sat, 0.95f});
+        } catch (Throwable t) {
+            return MINT;
+        }
+    }
+
+    private static void setAccent(int target) {
+        if (target == accent) return;
+        if (accentAnim != null) accentAnim.cancel();
+        accentAnim = ValueAnimator.ofObject(new ArgbEvaluator(), accent, target);
+        accentAnim.setDuration(420);
+        accentAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            public void onAnimationUpdate(ValueAnimator v) {
+                accent = (Integer) v.getAnimatedValue();
+                paintAccent();
+            }
+        });
+        accentAnim.start();
+    }
+
+    private static void paintAccent() {
+        for (int i = 0; i < accentViews.size(); i++) accentViews.get(i).invalidate();
+        if (listView != null) {
+            for (int i = 0; i < listView.getChildCount(); i++) {
+                View ch = listView.getChildAt(i);
+                if (ch.getTag() instanceof RowHolder) {
+                    RowHolder h = (RowHolder) ch.getTag();
+                    if (h.sel) h.title.setTextColor(accent);
+                    ch.invalidate();
+                    ((ViewGroup) ch).getChildAt(0).invalidate();
+                }
+            }
+        }
+        if (pillDot != null) pillDot.invalidate();
+        if (radioBtn != null) radioBtn.setTextColor(radioOn ? accent : TEXT);
+        if (lyrBtn != null) lyrBtn.setTextColor(lyrOn ? accent : TEXT);
+    }
+
+    private static void onCoversChanged() {
+        if (adapter != null) adapter.notifyDataSetChanged();
+        if (nowCover != null) {
+            nowCover.refresh();
+            Bitmap b = nowCover.bitmap();
+            setAccent(b != null ? accentFrom(b) : MINT);
+        }
+    }
+
+    // ---- state -------------------------------------------------------------------
+    private static boolean radioOn, lyrOn;
+
     private static String fmt(int ms) {
         if (ms < 0) ms = 0;
         int total = ms / 1000;
@@ -505,21 +1423,27 @@ public final class UiBridge {
         return (total / 60) + ":" + (sec < 10 ? "0" : "") + sec;
     }
 
-    private static void setChipOn(TextView v, boolean on) {
-        if (v == null) return;
-        v.setTextColor(on ? ACCENT : TEXT);
-    }
-
     private static void applyState(String json) {
         if (card == null || titleView == null) return;
         try {
             JSONObject o = new JSONObject(json == null || json.length() == 0 ? "{}" : json);
+            int nx = o.optInt("gx", gx), ny = o.optInt("gy", gy);
+            int nw = o.optInt("gw", gw), nh = o.optInt("gh", gh);
+            if (nx != gx || ny != gy || nw != gw || nh != gh) {
+                gx = nx; gy = ny; gw = nw; gh = nh;
+                ensureGeometry();
+                if (card == null) return;
+            }
             titleView.setText(o.optString("t", ""));
             artistView.setText(o.optString("a", ""));
-            subtitleView.setText(o.optString("sub", ""));
-            chipView.setText(o.optString("chip", "Idle"));
-            sourceView.setText(o.optString("src", ""));
-            actionView.setText(o.optString("act", ""));
+            subtitleView.setText(o.optString("sub", "").toUpperCase());
+            String chip = o.optString("chip", "Idle");
+            pillText.setText(chip);
+            pillDot.useAccent = "Playing".equals(chip);
+            pillDot.color = MUTED;
+            pillDot.invalidate();
+            sourceText.setText(o.optString("src", ""));
+            actionText.setText(o.optString("act", ""));
             searchBox.setHint(o.optString("ph", "Search"));
             String q = o.optString("q", "");
             if (!searchBox.hasFocus() && !q.equals(searchBox.getText().toString())) {
@@ -528,24 +1452,44 @@ public final class UiBridge {
                 applyingText = false;
             }
             String save = o.optString("save", "");
-            saveView.setVisibility(save.length() > 0 ? View.VISIBLE : View.GONE);
-            saveView.setText(save);
-            boolean playing = o.optInt("play", 0) != 0;
-            playView.setText(playing ? "PAUSE" : "PLAY");
-            setChipOn(shufView, o.optInt("shuf", 0) != 0);
-            setChipOn(radioView, o.optInt("radio", 0) != 0);
-            int loop = o.optInt("loop", 0);
-            loopView.setText(loop == 0 ? "LOOP" : (loop == 1 ? "LOOP ALL" : "LOOP 1"));
-            setChipOn(loopView, loop != 0);
+            saveBtn.setVisibility(save.length() > 0 ? View.VISIBLE : View.GONE);
+            saveBtn.setText(save);
+            saveBtn.setTextColor("SAVED".equals(save) ? accent : TEXT);
+
+            playing = o.optInt("play", 0) != 0;
+            playIcon.set(playing ? PAUSE : PLAY, 0xFF08221A, false);
+            boolean shuf = o.optInt("shuf", 0) != 0;
+            loopMode = o.optInt("loop", 0);
+            radioOn = o.optInt("radio", 0) != 0;
+            lyrOn = o.optInt("lyr", 0) != 0;
+            setLit(shufIcon, shuf);
+            setLit(loopIcon, loopMode != 0);
+            shufIcon.set(SHUF, shuf ? accent : TEXT, shuf);
+            loopIcon.set(loopMode == 2 ? LOOP1 : LOOP, loopMode != 0 ? accent : TEXT, loopMode != 0);
+            setLit(radioBtn, radioOn);
+            setLit(lyrBtn, lyrOn);
+            radioBtn.setTextColor(radioOn ? accent : TEXT);
+            lyrBtn.setTextColor(lyrOn ? accent : TEXT);
+            int dur = o.optInt("dur", 0);
+            int pos = o.optInt("pos", 0);
             if (!seeking) {
-                int dur = o.optInt("dur", 0);
-                int pos = o.optInt("pos", 0);
                 int perm = dur > 0 ? (int) ((long) pos * 1000L / (long) dur) : 0;
-                seekBar.setProgress(Math.max(0, Math.min(1000, perm)));
-                timeView.setText(fmt(pos) + " / " + fmt(dur));
+                seekBar.setProgressValue(perm);
+                curTime.setText(fmt(pos));
             }
+            durTime.setText(fmt(dur));
+            int vol = o.optInt("vol", 80);
             if (!volumeDragging && System.currentTimeMillis() - lastUserVolumeMs > 800)
-                volumeBar.setProgress(o.optInt("vol", 80));
+                volumeBar.setProgressValue(vol);
+            speakerIcon.set(vol <= 0 ? MUTE : SPEAKER, MUTED, false);
+
+            String cv = o.optString("cv", "");
+            if (!cv.equals(lastCv)) {
+                lastCv = cv;
+                nowCover.set(cv);
+                Bitmap b = nowCover.bitmap();
+                setAccent(b != null ? accentFrom(b) : MINT);
+            }
 
             int ts = o.optInt("ts", 0);
             if (lastToastSeq < 0) lastToastSeq = ts;
@@ -557,22 +1501,26 @@ public final class UiBridge {
         } catch (Throwable ignored) { }
     }
 
-    // ---- row menu ----------------------------------------------------------
+    private static void setLit(View v, boolean on) {
+        Drawable bg = v.getBackground();
+        if (bg instanceof Raised && ((Raised) bg).lit != on) {
+            ((Raised) bg).lit = on;
+            v.invalidate();
+        }
+    }
+
+    // ---- row menu (drawn inside the card) ------------------------------------------
     private static void dismissMenu() {
         try {
-            if (menuDialog != null) {
-                closingMenuMyself = true;
-                menuDialog.dismiss();
-            }
+            if (menuLayer != null && card != null) card.removeView(menuLayer);
         } catch (Throwable ignored) { }
-        menuDialog = null;
+        menuLayer = null;
         menuSig = "";
-        closingMenuMyself = false;
     }
 
     private static void applyMenu(JSONArray items, String title) {
         if (items == null || items.length() == 0) {
-            if (menuDialog != null) dismissMenu();
+            if (menuLayer != null) dismissMenu();
             return;
         }
         StringBuilder sig = new StringBuilder(title);
@@ -581,30 +1529,43 @@ public final class UiBridge {
             labels[i] = items.optString(i, "");
             sig.append('|').append(labels[i]);
         }
-        if (menuDialog != null && sig.toString().equals(menuSig)) return;
+        if (menuLayer != null && sig.toString().equals(menuSig)) return;
         Activity a = hostActivity;
-        if (a == null) return;
-        if (menuDialog != null) dismissMenu();
+        if (a == null || card == null) return;
+        if (menuLayer != null) dismissMenu();
         menuSig = sig.toString();
-        AlertDialog.Builder b = new AlertDialog.Builder(a);
-        b.setTitle(title);
-        b.setItems(labels, new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface d, int which) {
-                menuDialog = null;
-                menuSig = "";
-                act("menu", String.valueOf(which));
-            }
+
+        FrameLayout scrim = new FrameLayout(a);
+        scrim.setBackgroundColor(0x99000000);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act("menux", ""); }
         });
-        b.setOnCancelListener(new DialogInterface.OnCancelListener() {
-            public void onCancel(DialogInterface d) {
-                if (closingMenuMyself) return;
-                menuDialog = null;
-                menuSig = "";
-                act("menux", "");
-            }
-        });
-        menuDialog = b.create();
-        closingMenuMyself = false;
-        menuDialog.show();
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(d(12), d(11), d(12), d(12));
+        box.setBackground(new Surface(d(16), 2));
+        box.setClickable(true);
+        TextView head = tv(a, title, 12, MUTED, true);
+        head.setPadding(d(2), 0, d(2), d(8));
+        box.addView(head);
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView b = tv(a, labels[i], 12.5f, TEXT, true);
+            b.setGravity(Gravity.CENTER_VERTICAL);
+            b.setPadding(d(12), d(8), d(12), d(10));
+            raise(b, buttonBase(), 12);
+            b.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { act("menu", String.valueOf(idx)); }
+            });
+            box.addView(b, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    0f, 0, 0, 0, 6));
+        }
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
+                Math.round(builtW * 0.62f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        scrim.addView(box, bp);
+        menuLayer = scrim;
+        card.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 }
