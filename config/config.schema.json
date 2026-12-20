@@ -122,10 +122,10 @@
       "default": "#52E3A4"
     },
     "ui_style": {
-      "description": "Panel look: 0 = Classic, 1 = Glass (translucent liquid-glass style), 2 = Glass plus the real-glass test overlay.",
+      "description": "Panel look: 0 = Classic, 1 = Glass (translucent liquid-glass style), 2 = Glass plus the real-glass overlay, 3 = Dex UI (Android views, experiment).",
       "type": "integer",
       "minimum": 0,
-      "maximum": 2,
+      "maximum": 3,
       "default": 0
     },
     "ui_lyrics_x": {
