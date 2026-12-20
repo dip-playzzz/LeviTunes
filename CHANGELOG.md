@@ -4,7 +4,7 @@ Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
 ## 1.11.5
-- **Dex UI (test).** New UI Style option "Dex UI (test)": the panel is built from
+- **Dex UI (test).** New UI Style option "Dex" (test): the panel is built from
   real Android views (loaded from a small dex bundled in the mod) instead of being
   drawn by the module. It shows the same things as the other styles (search, source,
   list, now playing, queue, RADIO, shuffle, loop, playlists, import, downloads, the
@@ -13,6 +13,9 @@ jumps (for example 1.3.4 to 1.4.1).
   the Glass panel. Lyrics inside the panel are not in the Dex UI yet (the on-screen
   lyrics still work).
 - Fixes the UI Style setting range so the new option can be saved.
+- UI Style names are now short ("Classic, Glass, Blur, Dex"): the Mod Menu cuts the
+  option list after 22 characters, which is why "Real glass" showed as "Real gla".
+  "Blur" is the real-glass style.
 
 ## 1.11.1
 - **Import playlists by link.** Paste a public Spotify (playlist or album) or

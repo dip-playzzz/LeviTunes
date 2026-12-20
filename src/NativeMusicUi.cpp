@@ -322,7 +322,8 @@ void NativeMusicUi::initializeSettingsEntries() {
     snprintf(uiStyle, sizeof(uiStyle), "%d", mConfig->config().uiStyle);
     setConfigEntry(mSettings[mSettingCount++], "ui_style",
                    "UI Style", leviabi::ConfigType::Radio, uiStyle,
-                   "Classic,Glass,Real glass,Dex UI (test)");
+                   // The Mod Menu keeps only the first 22 characters of this list.
+                   "Classic,Glass,Blur,Dex");
     setConfigEntry(mSettings[mSettingCount++], "pause_playback",
                    "Pause Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
