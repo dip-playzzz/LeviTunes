@@ -11,6 +11,8 @@ static constexpr const char* LogTag = "LeviTunes";
 // Compact single-card layout. All numbers are base units (scale == 1.0 -> px).
 static constexpr float BasePanelWidth = 560.0f;
 static constexpr float BasePanelHeight = 410.0f;
+static constexpr float LargePanelWidth = 760.0f;
+static constexpr float LargePanelHeight = 470.0f;
 static constexpr int VisibleSources = 7;
 static constexpr float HeaderH = 60.0f;
 static constexpr float SearchRowY = 68.0f;
@@ -322,9 +324,13 @@ void NativeMusicUi::initializeSettingsEntries() {
     snprintf(uiStyle, sizeof(uiStyle), "%d", mConfig->config().uiStyle);
     setConfigEntry(mSettings[mSettingCount++], "ui_style",
                    "UI Style", leviabi::ConfigType::Radio, uiStyle,
-                   "Classic,Glass,Real glass");
-    setConfigEntry(mSettings[mSettingCount++], "pause_playback",
-                   "Pause Playback", leviabi::ConfigType::Button, "");
+                   // The Mod Menu keeps only the first 22 characters of this list.
+                   "Classic,Glass,Blur");
+    char panelSize[4]{};
+    snprintf(panelSize, sizeof(panelSize), "%d", mConfig->config().panelSize);
+    setConfigEntry(mSettings[mSettingCount++], "panel_size",
+                   "Panel size", leviabi::ConfigType::Radio, panelSize,
+                   "Compact,Large");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
                    "Stop Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "import_songs",
@@ -380,6 +386,7 @@ bool NativeMusicUi::touchThunk(int action, int pointerId, float x, float y) {
     // The floating button sits on top of everything, so it sees touches first.
     if (self->handleButtonTouch(action, pointerId, x, y)) return true;
     if (self->handleLyricsTouch(action, pointerId, x, y)) return true;
+    if (__atomic_load_n(&self->mDexOn, __ATOMIC_ACQUIRE) != 0) return false;   // Android views take the panel touches
     if (__atomic_load_n(&self->mPanelShown, __ATOMIC_ACQUIRE) == 0 ||
         __atomic_load_n(&self->mVisible, __ATOMIC_ACQUIRE) == 0) return false;
 
@@ -534,6 +541,9 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
                     (self->mConfig->config().showFloatingButton ||
                      self->lyricsWanted() || self->mToastDrawn ||
                      (self->mToast[0] && monotonicMs() < self->mToastUntilMs))) {
+                    // The Android-view button must work where the game draws no
+                    // frames for us (the start menu), so its taps are read here.
+                    if (self->mDexOn) self->syncDexButton();
                     // Panel hidden: only the button's "playing" dot and the
                     // overlay's current lyric line can change.
                     int btnSig = (self->mSnapshot.playing ? 1 : 0) |
@@ -573,6 +583,7 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
                         (self->mAnimationFrame % 3) == 0) redraw = true;
                     if (self->mSearchActive &&
                         (self->mAnimationFrame % 8) == 0) redraw = true;
+                    if (self->mDexOn && (self->mAnimationFrame % 2) == 0) redraw = true;
                     if (redraw) self->renderUnlocked();
                 }
             }
@@ -705,6 +716,7 @@ void NativeMusicUi::setOpenInternal(bool open, bool showPanel) {
     if (!open) {
         if (worldlyrics::state() != worldlyrics::Idle) worldlyrics::publish("", false);
         if (wasOpen || mPanelPositionValid) savePanelUiState();
+        if (mDexOn) uidex::update("{\"bn\":0}");   // hide the Android-view button
         mVisible = 0;
         setSearchActive(false);
     }
@@ -755,17 +767,20 @@ void NativeMusicUi::calculateLayout(float& x, float& y, float& w, float& h,
     const float screenH = static_cast<float>(mViewportHeight);
     const float manualScale = clampFloat(
         mConfig->config().uiScalePercent / 100.0f, 0.40f, 1.50f);
+    const bool large = mDexOn && mConfig->config().panelSize == 1;
+    const float baseW = large ? LargePanelWidth : BasePanelWidth;
+    const float baseH = large ? LargePanelHeight : BasePanelHeight;
     if (mConfig->config().autoResolutionScale) {
-        float fitScale = minFloat((screenW - 8.0f) / BasePanelWidth,
-                                  (screenH - 8.0f) / BasePanelHeight);
+        float fitScale = minFloat((screenW - 8.0f) / baseW,
+                                  (screenH - 8.0f) / baseH);
         fitScale = clampFloat(fitScale, 0.30f, 1.50f);
         scale = minFloat(manualScale, fitScale);
     } else {
         scale = manualScale;
     }
     scale = clampFloat(scale, 0.30f, 1.50f);
-    w = BasePanelWidth * scale;
-    h = BasePanelHeight * scale;
+    w = baseW * scale;
+    h = baseH * scale;
     if (!mPanelPositionValid) {
         if (mConfig->config().uiPanelPositionSaved) {
             mPanelX = static_cast<float>(mConfig->config().uiPanelX);
@@ -2469,11 +2484,557 @@ void NativeMusicUi::drawVolumeIcon(float x, float y, float s,
     }
 }
 
+// ---- Dex UI (experiment): the panel as Android views -----------------------
+// All logic stays here. The dex gets a small JSON state a few times a second and
+// the song list when it changes; taps come back as short text actions that are
+// run through activateControl(), the same path as a touch on the native panel.
+namespace {
+
+struct Jw {
+    char* b;
+    usize cap;
+    usize n;
+};
+
+void jwRaw(Jw& w, const char* s) {
+    while (s && *s && w.n + 1 < w.cap) w.b[w.n++] = *s++;
+    w.b[w.n] = 0;
+}
+
+void jwInt(Jw& w, int v) {
+    char t[16]{};
+    snprintf(t, sizeof(t), "%d", v);
+    jwRaw(w, t);
+}
+
+// JSON string that is also valid "modified UTF-8" for JNI: 4-byte characters
+// (emoji) and broken sequences are dropped instead of crashing the VM.
+void jwStr(Jw& w, const char* s) {
+    jwRaw(w, "\"");
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(s ? s : "");
+    while (*p && w.n + 8 < w.cap) {
+        const unsigned char c = *p;
+        if (c == '"' || c == '\\') {
+            w.b[w.n++] = '\\';
+            w.b[w.n++] = static_cast<char>(c);
+            ++p;
+        } else if (c < 0x20) {
+            w.b[w.n++] = ' ';
+            ++p;
+        } else if (c < 0x80) {
+            w.b[w.n++] = static_cast<char>(c);
+            ++p;
+        } else {
+            int len = 0;
+            if (c >= 0xC2 && c <= 0xDF) len = 2;
+            else if (c >= 0xE0 && c <= 0xEF) len = 3;
+            else if (c >= 0xF0 && c <= 0xF4) len = 4;
+            bool ok = len > 0;
+            for (int i = 1; ok && i < len; ++i)
+                if ((p[i] & 0xC0) != 0x80) ok = false;
+            if (!ok) { ++p; continue; }
+            if (len == 4 || w.n + len + 8 >= w.cap) { p += len; continue; }
+            for (int i = 0; i < len; ++i) w.b[w.n++] = static_cast<char>(p[i]);
+            p += len;
+        }
+    }
+    w.b[w.n] = 0;
+    jwRaw(w, "\"");
+}
+
+char gDexState[4096];
+char gDexRows[40960];
+char gDexRowsPrev[40960];
+
+} // namespace
+
+bool NativeMusicUi::ensureDex() {
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        if (uidex::init()) levi_log(LOG_INFO_VALUE, LogTag, "dex UI ready");
+        else {
+            levi_log(LOG_WARN_VALUE, LogTag, "dex UI unavailable; using the built-in panel");
+            toast("Dex UI is not available: using the built-in panel");
+        }
+    }
+    return uidex::isReady();
+}
+
+// Cover image URL for a row or the playing song ("" = no cover).
+template <class T>
+static void dexCoverUrl(const T& it, bool downloaded, char* out, usize cap) {
+    out[0] = 0;
+    if (it.kind == 0 || it.kind == 1 || it.kind == 2) {            // song / album / list
+        if (it.thumb[0]) snprintf(out, cap, "%s", it.thumb);
+        else if (it.kind == 0 && it.id[0])
+            snprintf(out, cap, "https://i.ytimg.com/vi/%.20s/mqdefault.jpg", it.id);
+    } else if (it.kind == 5 && downloaded) {                        // saved song: file name = video id
+        const char* name = strrchr(it.id, '/');
+        name = name ? name + 1 : it.id;
+        char vid[24]{};
+        int n = 0;
+        while (name[n] && name[n] != '.' && n < 20) { vid[n] = name[n]; ++n; }
+        if (n >= 6) snprintf(out, cap, "https://i.ytimg.com/vi/%s/mqdefault.jpg", vid);
+    }
+}
+
+void NativeMusicUi::buildDexState(char* out, usize cap) {
+    Jw w{out, cap, 0};
+    out[0] = 0;
+    const bool playing = mSnapshot.playing;
+    const int selected = selectedGlobalIndex();
+    const bool onlineNow = mSnapshot.hasMedia &&
+                           strncmp(mSnapshot.path, "yt:", 3) == 0;
+    const bool loading = mOnlinePendingActive ||
+        __atomic_load_n(&mOnlineThreadState, __ATOMIC_ACQUIRE) == 1;
+    const MusicTrack* track = onlineNow ? nullptr : mLibrary->track(selected);
+    const char* title = onlineNow ? mOnlinePlay.title
+        : (track ? (track->title[0] ? track->title : track->name) : "Choose a song");
+    const char* artist = onlineNow
+        ? (mOnlinePlay.artist[0] ? mOnlinePlay.artist : "YouTube Music")
+        : (track && track->artist[0] ? track->artist : "LeviTunes");
+
+    char listSub[128]{};
+    const char* sub = "LOCAL PLAYER";
+    if (mOnline) {
+        if (mOnlineStatus[0]) sub = mOnlineStatus;
+        else if (mOnlineView == ViewList && mListTitle[0]) {
+            snprintf(listSub, sizeof(listSub), "%s  -  %d song%s", mListTitle,
+                     mOnlineCount, mOnlineCount == 1 ? "" : "s");
+            sub = listSub;
+        } else if (mOnlineView == ViewPlaylists) sub = "MY PLAYLISTS";
+        else sub = "ONLINE - YOUTUBE MUSIC";
+    }
+    const char* chip = "Idle";
+    if (loading) chip = "Loading";
+    else if (playing) chip = "Playing";
+    else if (mSnapshot.hasMedia) chip = "Paused";
+
+    const char* src = "All music";
+    if (mOnline) {
+        src = mOnlineView == ViewPlaylists ? "Playlists"
+            : mOnlineFilter == 1 ? "YT Albums"
+            : mOnlineFilter == 2 ? "YT Lists" : "YT Songs";
+    } else if (mActiveTab > 0) {
+        const MusicSource* source = mLibrary->source(mActiveTab - 1);
+        if (source) src = source->label;
+    }
+    const char* act = "Sort";
+    if (mOnline && mOnlineView == ViewList) act = "Back";
+    else if (mOnline && mOnlineView == ViewPlaylists) act = "Create";
+    else if (mOnline) act = mOnlineSearchState == ytclient::Busy ? "Searching" : "Search";
+    else act = mSortMode == 0 ? "Custom" : (mSortMode == 1 ? "Title A-Z" : "Artist A-Z");
+    const char* ph = "Search songs, artists";
+    if (mOnline) {
+        if (mOnlineView == ViewPlaylists) ph = "Name, or paste a playlist link";
+        else if (mOnlineFilter == 1) ph = "Search albums";
+        else if (mOnlineFilter == 2) ph = "Search playlists or paste link";
+        else ph = "Search, or paste a link";
+    }
+    char save[12]{};
+    if (onlineNow && ytclient::hasMediaSupport()) {
+        if (downloadActiveFor(mOnlinePlay.id))
+            snprintf(save, sizeof(save), "%d%%", mDlLastPercent < 0 ? 0 : mDlLastPercent);
+        else if (downloadedPath(mOnlinePlay.id, nullptr, 0)) snprintf(save, sizeof(save), "SAVED");
+        else snprintf(save, sizeof(save), "SAVE");
+    }
+
+    jwRaw(w, "{\"t\":");    jwStr(w, title);
+    jwRaw(w, ",\"a\":");    jwStr(w, artist);
+    jwRaw(w, ",\"sub\":");  jwStr(w, sub);
+    jwRaw(w, ",\"chip\":"); jwStr(w, chip);
+    jwRaw(w, ",\"src\":");  jwStr(w, src);
+    jwRaw(w, ",\"act\":");  jwStr(w, act);
+    jwRaw(w, ",\"ph\":");   jwStr(w, ph);
+    jwRaw(w, ",\"q\":");    jwStr(w, mSearchText);
+    jwRaw(w, ",\"save\":"); jwStr(w, save);
+    jwRaw(w, ",\"play\":"); jwInt(w, playing ? 1 : 0);
+    jwRaw(w, ",\"pos\":");  jwInt(w, mSnapshot.positionMs);
+    jwRaw(w, ",\"dur\":");  jwInt(w, mSnapshot.durationMs);
+    jwRaw(w, ",\"vol\":");  jwInt(w, mConfig->config().volumePercent);
+    jwRaw(w, ",\"shuf\":"); jwInt(w, mConfig->config().shuffleEnabled ? 1 : 0);
+    jwRaw(w, ",\"loop\":"); jwInt(w, mConfig->config().loopMode);
+    jwRaw(w, ",\"radio\":"); jwInt(w, mConfig->config().autoRadio ? 1 : 0);
+    {
+        float lx = 0, ly = 0, lw = 0, lh = 0, ls = 1;
+        calculateLayout(lx, ly, lw, lh, ls);
+        const float vw = static_cast<float>(mViewportWidth > 0 ? mViewportWidth : 1280);
+        const float vh = static_cast<float>(mViewportHeight > 0 ? mViewportHeight : 720);
+        jwRaw(w, ",\"gx\":"); jwInt(w, static_cast<int>(lx / vw * 1000.0f + 0.5f));
+        jwRaw(w, ",\"gy\":"); jwInt(w, static_cast<int>(ly / vh * 1000.0f + 0.5f));
+        jwRaw(w, ",\"gw\":"); jwInt(w, static_cast<int>(lw / vw * 1000.0f + 0.5f));
+        jwRaw(w, ",\"gh\":"); jwInt(w, static_cast<int>(lh / vh * 1000.0f + 0.5f));
+    }
+    {
+        char cv[200]{};
+        if (onlineNow) dexCoverUrl(mOnlinePlay, false, cv, sizeof(cv));
+        jwRaw(w, ",\"cv\":"); jwStr(w, cv);
+    }
+    jwRaw(w, ",\"lyr\":"); jwInt(w, mConfig->config().showLyricsOverlay ? 1 : 0);
+    jwRaw(w, ",\"lk\":");  jwInt(w, mConfig->config().uiStyle);
+    jwRaw(w, ",\"sz\":");  jwInt(w, mConfig->config().panelSize);
+    {
+        char btn[200]{};
+        buildDexButtonJson(btn, sizeof(btn));
+        jwRaw(w, ",");
+        jwRaw(w, btn);
+    }
+    jwRaw(w, ",\"ts\":");   jwInt(w, mToastSeq);
+    jwRaw(w, ",\"tm\":");   jwStr(w, mToast);
+    if (mMenuOpen && mMenuCount > 0) {
+        jwRaw(w, ",\"mt\":");
+        jwStr(w, mMenuMode == 1 ? "Add to playlist" : mMenuItem.title);
+        jwRaw(w, ",\"menu\":[");
+        for (int i = 0; i < mMenuCount && i < 8; ++i) {
+            if (i) jwRaw(w, ",");
+            jwStr(w, mMenuLabel[i]);
+        }
+        jwRaw(w, "]");
+    }
+    jwRaw(w, "}");
+}
+
+void NativeMusicUi::buildDexRows(char* out, usize cap) {
+    Jw w{out, cap, 0};
+    out[0] = 0;
+    jwRaw(w, "{\"r\":[");
+    int count = 0;
+    const int selected = selectedGlobalIndex();
+    if (!mOnline) {
+        for (int i = 0; i < mVisibleCount && count < 400 && w.n + 520 < cap; ++i) {
+            const MusicTrack* t = mLibrary->track(mVisibleIndices[i]);
+            if (!t) continue;
+            if (count++) jwRaw(w, ",");
+            jwRaw(w, "{\"t\":");
+            jwStr(w, t->title[0] ? t->title : t->name);
+            jwRaw(w, ",\"a\":");
+            jwStr(w, t->artist[0] ? t->artist : "Unknown artist");
+            jwRaw(w, ",\"s\":");
+            jwInt(w, mVisibleIndices[i] == selected ? 1 : 0);
+            jwRaw(w, "}");
+        }
+    } else {
+        for (int i = 0; i < mOnlineCount && count < 400 && w.n + 520 < cap; ++i) {
+            const OnlineItem& it = mOnlineItems[i];
+            char meta[160]{};
+            if (it.kind == OiSong || it.kind == OiLocal) {
+                if (it.seconds > 0)
+                    snprintf(meta, sizeof(meta), "%s  -  %d:%02d", it.artist,
+                             it.seconds / 60, it.seconds % 60);
+                else snprintf(meta, sizeof(meta), "%s", it.artist);
+            } else if (it.kind == OiPlaylistRow) {
+                snprintf(meta, sizeof(meta), "%s", it.artist);
+            } else if (it.seconds > 0) {
+                snprintf(meta, sizeof(meta), "%s  -  %d tracks", it.artist, it.seconds);
+            } else {
+                snprintf(meta, sizeof(meta), "%s", it.artist);
+            }
+            if (count++) jwRaw(w, ",");
+            jwRaw(w, "{\"t\":");
+            jwStr(w, it.title);
+            jwRaw(w, ",\"a\":");
+            jwStr(w, meta);
+            {
+                char cv[200]{};
+                dexCoverUrl(it, it.kind == OiLocal && inDownloads(it.id), cv, sizeof(cv));
+                jwRaw(w, ",\"c\":");
+                jwStr(w, cv);
+            }
+            jwRaw(w, ",\"s\":");
+            jwInt(w, itemMatchesPath(it, mSnapshot.path) ? 1 : 0);
+            jwRaw(w, "}");
+        }
+    }
+    jwRaw(w, "],\"q\":[");
+    if (mConfig->config().panelSize == 1) {   // "Up next" (large layout)
+        for (int i = 0; i < mQueueCount && i < 24 && w.n + 700 < cap; ++i) {
+            const OnlineItem& it = mQueue[i];
+            char cv[200]{};
+            dexCoverUrl(it, it.kind == OiLocal && inDownloads(it.id), cv, sizeof(cv));
+            if (i) jwRaw(w, ",");
+            jwRaw(w, "{\"t\":");  jwStr(w, it.title);
+            jwRaw(w, ",\"a\":");  jwStr(w, it.artist);
+            jwRaw(w, ",\"c\":");  jwStr(w, cv);
+            jwRaw(w, ",\"s\":0}");
+        }
+    }
+    jwRaw(w, "]}");
+}
+
+static int dexInt(const char* s) {
+    int sign = 1, v = 0;
+    if (!s) return 0;
+    if (*s == '-') { sign = -1; ++s; }
+    while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
+    return sign * v;
+}
+
+void NativeMusicUi::handleDexAction(const char* action, const char* arg) {
+    if (!action || !action[0]) return;
+    if (!arg) arg = "";
+    int control = 0;
+    if (strcmp(action, "play") == 0) control = ControlPlayPause;
+    else if (strcmp(action, "prev") == 0) control = ControlTrackPrev;
+    else if (strcmp(action, "next") == 0) control = ControlTrackNext;
+    else if (strcmp(action, "stop") == 0) control = ControlStop;
+    else if (strcmp(action, "shuf") == 0) control = ControlShuffle;
+    else if (strcmp(action, "loop") == 0) control = ControlLoop;
+    else if (strcmp(action, "radio") == 0) control = ControlRadio;
+    else if (strcmp(action, "src") == 0) control = ControlSourceCycle;
+    else if (strcmp(action, "mute") == 0) control = ControlMute;
+    else if (strcmp(action, "save") == 0) control = ControlDownload;
+    else if (strcmp(action, "row") == 0) control = ControlRowBase + dexInt(arg);
+    else if (strcmp(action, "rowmenu") == 0) control = ControlRowMenuBase + dexInt(arg);
+    else if (strcmp(action, "menu") == 0) control = ControlMenuItemBase + dexInt(arg);
+    else if (strcmp(action, "menux") == 0) control = ControlMenuDismiss;
+    if (control != 0) {
+        if (control >= ControlRowBase && control < ControlRowMenuBase &&
+            dexInt(arg) < 0) return;
+        activateControl(control);
+        return;
+    }
+    if (strcmp(action, "lyr") == 0) {
+        const bool now = !mConfig->config().showLyricsOverlay;
+        mConfig->setShowLyricsOverlay(now);
+        toast(now ? "Lyrics on screen: on" : "Lyrics on screen: off");
+        return;
+    }
+    if (strcmp(action, "btn") == 0) {
+        setPanelShownUnlocked(mPanelShown == 0);
+        return;
+    }
+    if (strcmp(action, "btndrag") == 0) {
+        const char* comma = strchr(arg, ',');
+        if (comma) {
+            const float vw = static_cast<float>(mViewportWidth > 0 ? mViewportWidth : 1280);
+            const float vh = static_cast<float>(mViewportHeight > 0 ? mViewportHeight : 720);
+            mBtnX = dexInt(arg) * vw / 1000.0f;
+            mBtnY = dexInt(comma + 1) * vh / 1000.0f;
+            mBtnPositionValid = true;
+        }
+        return;
+    }
+    if (strcmp(action, "btnend") == 0) {
+        saveButtonPosition();
+        return;
+    }
+    if (strcmp(action, "drag") == 0) {
+        const char* comma = strchr(arg, ',');
+        if (comma) {
+            const float vw = static_cast<float>(mViewportWidth > 0 ? mViewportWidth : 1280);
+            const float vh = static_cast<float>(mViewportHeight > 0 ? mViewportHeight : 720);
+            mPanelX = dexInt(arg) * vw / 1000.0f;
+            mPanelY = dexInt(comma + 1) * vh / 1000.0f;
+            mPanelPositionValid = true;
+        }
+        return;
+    }
+    if (strcmp(action, "dragend") == 0) {
+        if (mPanelPositionValid) savePanelUiState();
+        return;
+    }
+    if (strcmp(action, "dragreset") == 0) {
+        float lx = 0, ly = 0, lw = 0, lh = 0, ls = 1;
+        calculateLayout(lx, ly, lw, lh, ls);
+        mPanelX = maxFloat(0.0f, (static_cast<float>(mViewportWidth) - lw) * 0.5f);
+        mPanelY = maxFloat(0.0f, (static_cast<float>(mViewportHeight) - lh) * 0.5f);
+        mPanelPositionValid = true;
+        savePanelUiState();
+        return;
+    }
+    if (strcmp(action, "qrow") == 0) {
+        const int i = dexInt(arg);
+        if (i >= 0 && i < mQueueCount) {
+            OnlineItem item = mQueue[i];
+            queueRemove(i);
+            refreshQueueView();
+            startListItem(item);
+        }
+        return;
+    }
+    if (strcmp(action, "hide") == 0) {
+        setPanelShownUnlocked(false);
+        return;
+    }
+    if (strcmp(action, "type") == 0 || strcmp(action, "submit") == 0) {
+        copyString(mSearchText, sizeof(mSearchText), arg);
+        mScrollPx = 0.0f; mFlingVel = 0.0f; mPage = 0;
+        markFilterDirty();
+        rebuildVisibleIndex();
+        if (strcmp(action, "submit") == 0) {
+            if (mOnline && mOnlineView == ViewPlaylists) createPlaylistFromSearch();
+            else if (mOnline) submitOnlineSearch();
+        }
+        return;
+    }
+    if (strcmp(action, "seek") == 0) {
+        const int dur = mSnapshot.durationMs;
+        if (dur > 0 && mSnapshot.hasMedia) {
+            int perm = dexInt(arg);
+            if (perm < 0) perm = 0;
+            if (perm > 1000) perm = 1000;
+            mPlayer->seekToMs(static_cast<int>(static_cast<long long>(dur) * perm / 1000));
+        }
+        return;
+    }
+    if (strcmp(action, "vol") == 0) {
+        int v = dexInt(arg);
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        mConfig->setVolumePercent(v);
+        mPlayer->setVolume(v / 100.0f);
+        return;
+    }
+}
+
+bool NativeMusicUi::pollDexActions() {
+    // Nested render calls from activateControl() return at once.
+    mDexSyncing = true;
+    char action[32]{};
+    char arg[600]{};
+    int guard = 0;
+    bool any = false;
+    while (guard++ < 16 && uidex::pollAction(action, sizeof(action), arg, sizeof(arg))) {
+        handleDexAction(action, arg);
+        any = true;
+    }
+    mDexSyncing = false;
+    return any;
+}
+
+// The round headphones button (an Android view). Fields only, no braces.
+void NativeMusicUi::buildDexButtonJson(char* out, usize cap) {
+    Jw w{out, cap, 0};
+    out[0] = 0;
+    const bool on = mOpen && mDexOn && mConfig && mConfig->config().showFloatingButton;
+    if (!on) { jwRaw(w, "\"bn\":0"); return; }
+    float bx{}, by{}, d{};
+    calculateButtonLayout(bx, by, d);
+    const float vw = static_cast<float>(mViewportWidth > 0 ? mViewportWidth : 1280);
+    const float vh = static_cast<float>(mViewportHeight > 0 ? mViewportHeight : 720);
+    jwRaw(w, "\"bn\":1,\"bx\":"); jwInt(w, static_cast<int>(bx / vw * 1000.0f + 0.5f));
+    jwRaw(w, ",\"by\":");         jwInt(w, static_cast<int>(by / vh * 1000.0f + 0.5f));
+    jwRaw(w, ",\"bd\":");         jwInt(w, static_cast<int>(d / vw * 1000.0f + 0.5f));
+    jwRaw(w, ",\"bp\":");         jwInt(w, mSnapshot.playing ? 1 : 0);
+    jwRaw(w, ",\"ba\":");         jwInt(w, mPanelShown ? 1 : 0);
+    jwRaw(w, ",\"bk\":");         jwInt(w, useDarkTheme() ? 1 : 0);
+}
+
+// Panel hidden or module off: only the button needs the Android views.
+void NativeMusicUi::syncDexButton() {
+    pollDexActions();
+    char fields[200]{};
+    buildDexButtonJson(fields, sizeof(fields));
+    char json[216]{};
+    snprintf(json, sizeof(json), "{%s}", fields);
+    static char last[216];
+    static long long lastMs;
+    const long long now = monotonicMs();
+    if (strcmp(json, last) != 0 || now - lastMs > 1000) {
+        memcpy(last, json, strlen(json) + 1);
+        lastMs = now;
+        uidex::update(json);
+    }
+}
+
+void NativeMusicUi::syncDexUi() {
+    // Taps first.
+    const bool any = pollDexActions();
+    const long long now = monotonicMs();
+    if (!any && !mDexForce && now - mDexLastMs < 140) return;
+    mDexLastMs = now;
+    mDexForce = false;
+    buildDexRows(gDexRows, sizeof(gDexRows));
+    if (strcmp(gDexRows, gDexRowsPrev) != 0) {
+        memcpy(gDexRowsPrev, gDexRows, strlen(gDexRows) + 1);
+        uidex::setRows(gDexRows);
+    }
+    buildDexState(gDexState, sizeof(gDexState));
+    uidex::update(gDexState);
+}
+
+void NativeMusicUi::renderDex() {
+    if (!mOpen) {
+        if (mDexShown) { uidex::hide(); mDexShown = false; }
+        syncDexButton();
+        mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands, 0);
+        mVisible = 0;
+        return;
+    }
+    if (!mPanelShown) {
+        if (mDexShown) { uidex::hide(); mDexShown = false; }
+        syncDexButton();
+        syncGlass(false, 0, 0, 0, 0, 0);
+        drawLyricsOverlay();
+        drawFloatingButton();
+        drawScreenToast();
+        mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands,
+                                 static_cast<usize>(mCommandCount));
+        mVisible = 0;
+        return;
+    }
+    if (!mDexShown) {
+        mDexShown = true;
+        mDexForce = true;
+        gDexRowsPrev[0] = 0;
+        uidex::show();
+    }
+    {   // Blur look: the real blur sits behind the Android card.
+        const bool wantBlur = mConfig->config().uiStyle == 2 && ytclient::isReady();
+        if (wantBlur != mProtoShown && ytclient::isReady()) {
+            ytclient::glassProto(wantBlur);
+            mProtoShown = wantBlur;
+            mGlassVisible = false;
+            mGlassSent[0] = mGlassSent[1] = mGlassSent[2] = mGlassSent[3] = -1;
+        }
+        if (wantBlur) {
+            float lx = 0, ly = 0, lw = 0, lh = 0, ls = 1;
+            calculateLayout(lx, ly, lw, lh, ls);
+            syncGlass(true, lx, ly, lw, lh, lw * (20.0f / 560.0f));
+        } else {
+            syncGlass(false, 0, 0, 0, 0, 0);
+        }
+    }
+    mVisible = 1;
+    mShowLyrics = false;
+    mShowChangelog = false;
+    mChangelogPending = false;
+    if (mFilterDirty) rebuildVisibleIndex();
+    syncDexUi();
+    if (!mPanelShown) {   // the dex asked to hide the panel
+        renderDex();
+        return;
+    }
+    drawLyricsOverlay();
+    drawFloatingButton();
+    mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands,
+                             static_cast<usize>(mCommandCount));
+}
+
 void NativeMusicUi::renderUnlocked() {
     if (!mApi || !mRegistered || !mConfig) return;
+    if (mDexSyncing) return;   // a tap from the dex UI is being handled
     mCommandCount = 0;
     mCoverBudget = 2;
     mEnsureBudget = 1;
+    {   // The panel is the Dex UI (Android views); the old native panel is the fallback.
+        const bool wantDex = ensureDex();
+        if (wantDex != (mDexOn != 0)) {
+            mDexOn = wantDex ? 1 : 0;
+            mLastBtnSig = -1;
+            if (wantDex && mProtoShown && ytclient::isReady()) {
+                ytclient::glassProto(false);   // the blur overlay belongs to style 2
+                mProtoShown = false;
+                mGlassVisible = false;
+            }
+            if (!wantDex && mDexShown) { uidex::hide(); mDexShown = false; }
+        }
+        if (wantDex) {
+            renderDex();
+            return;
+        }
+    }
     {   // UI Style 2 = Glass + a real blur behind the panel (Android view in the helper).
         const bool wantReal = mConfig->config().uiStyle == 2;
         if (wantReal != mProtoShown && ytclient::isReady()) {
@@ -3783,6 +4344,7 @@ playlists::Item NativeMusicUi::toStoreItem(const OnlineItem& item) const {
 
 void NativeMusicUi::toast(const char* text) {
     snprintf(mToast, sizeof(mToast), "%s", text ? text : "");
+    ++mToastSeq;
     mToastUntilMs = monotonicMs() + 3500;
     mLastBtnSig = -1;   // makes the hidden-panel loop redraw the toast
 }
@@ -4509,6 +5071,7 @@ void NativeMusicUi::drawHeadphoneIcon(float cx, float cy, float s, u32 color) {
 
 void NativeMusicUi::drawFloatingButton() {
     if (!mConfig || !mConfig->config().showFloatingButton) return;
+    if (mDexOn) return;   // the Dex UI draws its own button (Android view)
     float bx{}, by{}, d{};
     calculateButtonLayout(bx, by, d);
     const bool dark = useDarkTheme();
@@ -4538,6 +5101,7 @@ void NativeMusicUi::drawFloatingButton() {
 bool NativeMusicUi::handleButtonTouch(int action, int pointerId,
                                       float x, float y) {
     if (!mConfig || !mConfig->config().showFloatingButton) return false;
+    if (__atomic_load_n(&mDexOn, __ATOMIC_ACQUIRE) != 0) return false;   // the Android-view button takes the touches
     const bool isDown = action == 0 || action == 5;
     // Fast path without locking: only a finger-down can start a button
     // gesture, afterwards only that pointer's events matter.

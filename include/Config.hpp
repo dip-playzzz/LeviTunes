@@ -18,6 +18,7 @@ struct LeviTunesConfig {
     bool shuffleEnabled;
     bool autoRadio;
     bool worldGlow;
+    int panelSize; // 0=compact, 1=large (Dex UI)
 
     // Persisted panel/UI state. The panel stays disabled by default; only its
     // geometry/navigation state is restored when the user opens it again.
@@ -67,6 +68,7 @@ public:
     void setShuffleEnabled(bool enabled);
     void setAutoRadio(bool enabled);
     void setWorldGlow(bool enabled);
+    void setPanelSize(int size);
     void setShowFloatingButton(bool enabled);
     void saveButtonPosition(int buttonX, int buttonY, bool positionSaved);
     void setShowLyricsOverlay(bool enabled);

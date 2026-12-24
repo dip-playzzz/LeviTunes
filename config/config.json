@@ -17,6 +17,7 @@
   "shuffle_enabled": false,
   "auto_radio": true,
   "world_glow": true,
+  "panel_size": 0,
   "ui_panel_x": 0,
   "ui_panel_y": 0,
   "ui_panel_position_saved": false,

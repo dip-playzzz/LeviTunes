@@ -5,6 +5,7 @@
 #include "MediaMetadata.hpp"
 #include "MusicLibrary.hpp"
 #include "Playlists.hpp"
+#include "UiDexBridge.hpp"
 #include "VanillaUiAssets.hpp"
 #include "YtClient.hpp"
 
@@ -131,6 +132,16 @@ private:
     void pollOnlineUnlocked();
     void advanceOnline(int direction, bool fromCompletion);
     void advanceCore(int direction, bool fromCompletion);
+    // Dex UI (Android views), UI Style 3
+    bool ensureDex();
+    void renderDex();
+    void syncDexUi();
+    bool pollDexActions();
+    void syncDexButton();
+    void buildDexButtonJson(char* out, usize cap);
+    void handleDexAction(const char* action, const char* arg);
+    void buildDexState(char* out, usize cap);
+    void buildDexRows(char* out, usize cap);
     bool queuePush(const OnlineItem& item, bool front);
     bool queuePopAndStart();
     void queueRemove(int index);
@@ -376,6 +387,12 @@ private:
     OnlineItem mQueue[QueueCap]{};
     int mQueueCount{};
     unsigned mStartSerial{};
+    int mDexOn{};
+    bool mDexShown{};
+    bool mDexSyncing{};
+    bool mDexForce{};
+    long long mDexLastMs{};
+    int mToastSeq{};
     bool mImportActive{};
     int mImportShown{-1};
     bool mRadioMode{};          // radio songs are the current context

@@ -38,6 +38,7 @@ void ConfigManager::defaults() {
     mConfig.shuffleEnabled = false;
     mConfig.autoRadio = true;
     mConfig.worldGlow = true;
+    mConfig.panelSize = 0;
     mConfig.uiPanelX = 0;
     mConfig.uiPanelY = 0;
     mConfig.uiPanelPositionSaved = false;
@@ -238,6 +239,8 @@ void ConfigManager::load() {
     mConfig.shuffleEnabled = parseBoolean(json, "shuffle_enabled", false);
     mConfig.autoRadio = parseBoolean(json, "auto_radio", true);
     mConfig.worldGlow = parseBoolean(json, "world_glow", true);
+    mConfig.panelSize = parseInteger(json, "panel_size", 0);
+    if (mConfig.panelSize < 0 || mConfig.panelSize > 1) mConfig.panelSize = 0;
 
     mConfig.uiPanelX = parseInteger(json, "ui_panel_x", mConfig.uiPanelX);
     mConfig.uiPanelY = parseInteger(json, "ui_panel_y", mConfig.uiPanelY);
@@ -265,7 +268,8 @@ void ConfigManager::load() {
     mConfig.lyricsStyle = parseInteger(json, "lyrics_style", 0);
     if (mConfig.lyricsStyle < 0 || mConfig.lyricsStyle > 2) mConfig.lyricsStyle = 0;
     mConfig.uiStyle = parseInteger(json, "ui_style", 0);
-    if (mConfig.uiStyle < 0 || mConfig.uiStyle > 2) mConfig.uiStyle = 0;
+    if (mConfig.uiStyle == 3) mConfig.uiStyle = 2;   // the old "Dex" option is now Blur
+    if (mConfig.uiStyle < 0 || mConfig.uiStyle > 3) mConfig.uiStyle = 0;
     mConfig.worldColorMode = parseInteger(json, "world_color_mode", 0);
     if (mConfig.worldColorMode < 0 || mConfig.worldColorMode > 2) mConfig.worldColorMode = 0;
     {
@@ -313,6 +317,7 @@ void ConfigManager::writeConfig() {
                    "  \"shuffle_enabled\": %s,\n"
                    "  \"auto_radio\": %s,\n"
                    "  \"world_glow\": %s,\n"
+                   "  \"panel_size\": %d,\n"
                    "  \"ui_panel_x\": %d,\n"
                    "  \"ui_panel_y\": %d,\n"
                    "  \"ui_panel_position_saved\": %s,\n"
@@ -340,6 +345,7 @@ void ConfigManager::writeConfig() {
                    mConfig.shuffleEnabled ? "true" : "false",
                    mConfig.autoRadio ? "true" : "false",
                    mConfig.worldGlow ? "true" : "false",
+                   mConfig.panelSize,
                    mConfig.uiPanelX, mConfig.uiPanelY,
                    mConfig.uiPanelPositionSaved ? "true" : "false",
                    mConfig.uiSortMode, mConfig.uiPage, mConfig.uiSourceOffset,
@@ -423,6 +429,7 @@ void ConfigManager::setLyricsStyle(int value) {
 }
 
 void ConfigManager::setUiStyle(int value) {
+    if (value == 3) value = 2;
     if (value < 0 || value > 2) value = 0;
     mConfig.uiStyle = value;
     writeConfig();
@@ -461,6 +468,11 @@ void ConfigManager::setAutoRadio(bool enabled) {
 
 void ConfigManager::setWorldGlow(bool enabled) {
     mConfig.worldGlow = enabled;
+    writeConfig();
+}
+
+void ConfigManager::setPanelSize(int size) {
+    mConfig.panelSize = size == 1 ? 1 : 0;
     writeConfig();
 }
 

@@ -25,9 +25,11 @@ rm -f "$OBJ"/*.o
 
 # Java helper for the system file picker -> build/gen/PickerDex.inc
 "$ROOT/tools/build_picker_dex.sh"
+# Embedded Android View UI -> build/gen/UiDex.inc
+sh "$ROOT/tools/build_ui_dex.sh"
 
 COMMON="--target=$TARGET -std=c++20 -fPIC -fvisibility=hidden -ffreestanding -fno-exceptions -fno-rtti -fno-stack-protector -fno-builtin -mno-outline-atomics -nostdinc -I$ROOT/include -I$ROOT/build/gen"
-SOURCES="main FileLog FilePicker YtClient Playlists LeviTunesMod Compatibility LeviAbi JniBridge Config MusicLibrary AndroidMediaPlayer MediaMetadata NativeMusicUi WorldLyrics ModMenuToggleHook ModMenuConfigHook VanillaUiAssets Cache"
+SOURCES="main FileLog FilePicker UiDexBridge YtClient Playlists LeviTunesMod Compatibility LeviAbi JniBridge Config MusicLibrary AndroidMediaPlayer MediaMetadata NativeMusicUi WorldLyrics ModMenuToggleHook ModMenuConfigHook VanillaUiAssets Cache"
 
 for name in $SOURCES; do
     # shellcheck disable=SC2086
@@ -51,7 +53,7 @@ echo "$NEEDED" | grep -q 'libpreloader.so'    && fail "must not link libpreloade
 echo "$NEEDED" | grep -q 'libminecraftpe.so'  && fail "must not link libminecraftpe.so"
 S="$BUILD/strings.txt"; strings "$BUILD/$LIB" > "$S"
 for need in nativeSetExternalModConfig nativeToggleExternalMod 'android/media/audiofx/Visualizer' \
-            getEmbeddedPicture ui_panel_position_saved 'Search songs, artists' 'Scanning music folders' com.levitunes.picker.Bridge 'Import Songs (Google Files)' com.levitunes.yt.YtBridge 'runtime preloader ABI validation passed'; do
+            getEmbeddedPicture ui_panel_position_saved 'Search songs, artists' 'Scanning music folders' com.levitunes.picker.Bridge com.levitunes.ui.UiBridge 'Import Songs (Google Files)' com.levitunes.yt.YtBridge 'runtime preloader ABI validation passed'; do
     grep -Fq "$need" "$S" || fail "missing expected string: $need"
 done
 for bad in FMOD_System_Init bringToFront requestLayout ConfigSignature ToggleSignature; do

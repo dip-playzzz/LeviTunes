@@ -3,6 +3,64 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.12.4
+- Fix: the headphones button now opens the panel on Minecraft's start menu too. Its taps
+  were only read when the game drew a frame, which does not happen on the start menu.
+
+## 1.12.3
+- **The headphones button is now an Android view** (when the Dex UI is active), so it also
+  shows on Minecraft's start menu and other screens, not only in a world. Tap to show or
+  hide the panel, drag to move it (the position is saved), mint when the panel is open,
+  a dot while music plays with the panel hidden. "Show floating button" still turns it
+  on or off. If the Dex UI cannot load, the old drawn button is used as before.
+- README: removed the "early development" status line.
+
+## 1.12.2
+- Large layout: smaller cover next to the title, artist and RADIO/SAVE/LYRICS, so the
+  "Up next" list has room for more songs.
+
+## 1.12.1
+- **Draggable panel.** Drag the Dex UI card by its header (the top bar with the logo).
+  The position is remembered. Double-tap the header to put it back in the middle.
+- **Two sizes.** New Mod Menu setting "Panel size": Compact (as before) or Large. Large is
+  wider and a bit taller: a big cover, title, seek bar, buttons and volume on the left,
+  an "Up next" list under them (tap a song to play it now), and search plus the song list
+  on the right.
+- **Mod Menu:** "Pause Playback" removed ("Stop Playback" stays; the panel has Play/Pause).
+- **Fix:** after changing UI Style or size, the playing song's cover and the cover colour
+  accent come back at once instead of showing the placeholder note.
+
+## 1.11.7
+- **The panel is now the Android-view UI (Dex UI) for every style.** UI Style in the
+  Mod Menu is back to three options: Classic, Glass and Blur. They are all drawn by the
+  Dex UI. If the Dex part cannot load, the older built-in panel is used with the same
+  style, so nothing is lost. An old config set to "Dex" becomes Blur.
+- **Looks like the native panel**: cover pictures on every row, drawn icons, a header
+  with the logo tile and the Playing pill, a lighter search field, a source chip with a
+  dot, a mint Search chip, the playing row with an equalizer on its cover and a mint
+  title, SAVE / LYRICS / RADIO as small labels, and a compact two-row bottom strip
+  (transport buttons beside the song, seek and volume below) so the list shows about
+  four rows. The card sits where the native panel sits and has its size.
+- Mint is the default colour. It follows the colour of the current cover and goes
+  back to mint when there is none. Dark covers (blue, purple) are lightened so text
+  stays readable.
+- The UI Style list uses short names ("Classic,Glass,Blur"), so no name is cut off.
+- Covers of local songs are not shown yet (placeholder tile).
+
+## 1.11.5
+- **Dex UI (test).** New UI Style option "Dex" (test): the panel is built from
+  real Android views (loaded from a small dex bundled in the mod) instead of being
+  drawn by the module. It shows the same things as the other styles (search, source,
+  list, now playing, queue, RADIO, shuffle, loop, playlists, import, downloads, the
+  "..." menu) and uses the same playback code. Classic, Glass and Real glass are
+  unchanged. Experimental: if the dex is missing from a build, the mod falls back to
+  the Glass panel. Lyrics inside the panel are not in the Dex UI yet (the on-screen
+  lyrics still work).
+- Fixes the UI Style setting range so the new option can be saved.
+- UI Style names are now short ("Classic, Glass, Blur, Dex"): the Mod Menu cuts the
+  option list after 22 characters, which is why "Real glass" showed as "Real gla".
+  "Blur" is the real-glass style.
+
 ## 1.11.1
 - **Import playlists by link.** Paste a public Spotify (playlist or album) or
   Apple Music playlist link in the search box (or the Playlists tab) and press

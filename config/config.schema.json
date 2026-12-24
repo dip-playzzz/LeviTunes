@@ -64,6 +64,13 @@
     "shuffle_enabled": {
       "type": "boolean"
     },
+    "panel_size": {
+      "description": "Dex UI panel size: 0 = compact, 1 = large (wider, with the Up next list).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0
+    },
     "world_glow": {
       "description": "World lyrics: brighter, glowing blocks so they stay readable at night.",
       "type": "boolean",
@@ -122,7 +129,7 @@
       "default": "#52E3A4"
     },
     "ui_style": {
-      "description": "Panel look: 0 = Classic, 1 = Glass (translucent liquid-glass style), 2 = Glass plus the real-glass test overlay.",
+      "description": "Panel look: 0 = Classic, 1 = Glass (translucent liquid-glass style), 2 = Blur (real glass: Glass plus the blurred game behind the panel), The panel is drawn with Android views (Dex UI); if that part cannot load, the older native panel is used with the same style.",
       "type": "integer",
       "minimum": 0,
       "maximum": 2,

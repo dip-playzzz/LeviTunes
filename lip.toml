@@ -1,12 +1,12 @@
 format = 4
 id = "github.com/dip-playzzz/LeviTunes"
-version = "1.11.1"
+version = "1.12.4"
 
 [info]
 name = "LeviTunes"
 description = "In-game music player with YouTube Music search, synced lyrics (including 3D lyrics in the game world) and an optional glass UI."
 tags = ["utility", "audio"]
-logo = "https://raw.githubusercontent.com/dip-playzzz/LeviTunes/v1.11.1/assets/icon.png"
+logo = "https://raw.githubusercontent.com/dip-playzzz/LeviTunes/v1.12.4/assets/icon.png"
 
 [[variants.""]]
 side = "client"
