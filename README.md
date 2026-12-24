@@ -21,7 +21,7 @@ against the current `libpreloader.so`.
   multiplayer both work; the mod only plays audio and draws its own UI.
 
 ## Installation
-1. Download `LeviTunes.mcmod` (or `LeviTunes_V1.12.3.levipack`) from the
+1. Download `LeviTunes.mcmod` (or `LeviTunes_V1.12.4.levipack`) from the
    [latest release](https://github.com/dip-playzzz/LeviTunes/releases).
 2. Open it with LeviLauncher (or import it in the launcher's mod list) and
    enable **LeviTunes**.
@@ -87,7 +87,7 @@ Needs the Android NDK r28 (28.2.13676358).
 
 ```sh
 export ANDROID_NDK_ROOT=/path/to/ndk/28.2.13676358
-./package.sh          # -> LeviTunes_V1.12.3.levipack
+./package.sh          # -> LeviTunes_V1.12.4.levipack
 ```
 
 GitHub Actions (`.github/workflows/android.yml`) does the same and uploads

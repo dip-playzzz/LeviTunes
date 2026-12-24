@@ -541,6 +541,9 @@ void* NativeMusicUi::animationThreadThunk(void* pointer) {
                     (self->mConfig->config().showFloatingButton ||
                      self->lyricsWanted() || self->mToastDrawn ||
                      (self->mToast[0] && monotonicMs() < self->mToastUntilMs))) {
+                    // The Android-view button must work where the game draws no
+                    // frames for us (the start menu), so its taps are read here.
+                    if (self->mDexOn) self->syncDexButton();
                     // Panel hidden: only the button's "playing" dot and the
                     // overlay's current lyric line can change.
                     int btnSig = (self->mSnapshot.playing ? 1 : 0) |

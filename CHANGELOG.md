@@ -3,6 +3,10 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.12.4
+- Fix: the headphones button now opens the panel on Minecraft's start menu too. Its taps
+  were only read when the game drew a frame, which does not happen on the start menu.
+
 ## 1.12.3
 - **The headphones button is now an Android view** (when the Dex UI is active), so it also
   shows on Minecraft's start menu and other screens, not only in a world. Tap to show or
