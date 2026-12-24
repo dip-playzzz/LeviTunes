@@ -3,6 +3,14 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.12.3
+- **The headphones button is now an Android view** (when the Dex UI is active), so it also
+  shows on Minecraft's start menu and other screens, not only in a world. Tap to show or
+  hide the panel, drag to move it (the position is saved), mint when the panel is open,
+  a dot while music plays with the panel hidden. "Show floating button" still turns it
+  on or off. If the Dex UI cannot load, the old drawn button is used as before.
+- README: removed the "early development" status line.
+
 ## 1.12.2
 - Large layout: smaller cover next to the title, artist and RADIO/SAVE/LYRICS, so the
   "Up next" list has room for more songs.

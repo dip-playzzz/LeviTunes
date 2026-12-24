@@ -713,6 +713,7 @@ void NativeMusicUi::setOpenInternal(bool open, bool showPanel) {
     if (!open) {
         if (worldlyrics::state() != worldlyrics::Idle) worldlyrics::publish("", false);
         if (wasOpen || mPanelPositionValid) savePanelUiState();
+        if (mDexOn) uidex::update("{\"bn\":0}");   // hide the Android-view button
         mVisible = 0;
         setSearchActive(false);
     }
@@ -2670,6 +2671,12 @@ void NativeMusicUi::buildDexState(char* out, usize cap) {
     jwRaw(w, ",\"lyr\":"); jwInt(w, mConfig->config().showLyricsOverlay ? 1 : 0);
     jwRaw(w, ",\"lk\":");  jwInt(w, mConfig->config().uiStyle);
     jwRaw(w, ",\"sz\":");  jwInt(w, mConfig->config().panelSize);
+    {
+        char btn[200]{};
+        buildDexButtonJson(btn, sizeof(btn));
+        jwRaw(w, ",");
+        jwRaw(w, btn);
+    }
     jwRaw(w, ",\"ts\":");   jwInt(w, mToastSeq);
     jwRaw(w, ",\"tm\":");   jwStr(w, mToast);
     if (mMenuOpen && mMenuCount > 0) {
@@ -2790,6 +2797,25 @@ void NativeMusicUi::handleDexAction(const char* action, const char* arg) {
         toast(now ? "Lyrics on screen: on" : "Lyrics on screen: off");
         return;
     }
+    if (strcmp(action, "btn") == 0) {
+        setPanelShownUnlocked(mPanelShown == 0);
+        return;
+    }
+    if (strcmp(action, "btndrag") == 0) {
+        const char* comma = strchr(arg, ',');
+        if (comma) {
+            const float vw = static_cast<float>(mViewportWidth > 0 ? mViewportWidth : 1280);
+            const float vh = static_cast<float>(mViewportHeight > 0 ? mViewportHeight : 720);
+            mBtnX = dexInt(arg) * vw / 1000.0f;
+            mBtnY = dexInt(comma + 1) * vh / 1000.0f;
+            mBtnPositionValid = true;
+        }
+        return;
+    }
+    if (strcmp(action, "btnend") == 0) {
+        saveButtonPosition();
+        return;
+    }
     if (strcmp(action, "drag") == 0) {
         const char* comma = strchr(arg, ',');
         if (comma) {
@@ -2859,8 +2885,8 @@ void NativeMusicUi::handleDexAction(const char* action, const char* arg) {
     }
 }
 
-void NativeMusicUi::syncDexUi() {
-    // Taps first. Nested render calls from activateControl() return at once.
+bool NativeMusicUi::pollDexActions() {
+    // Nested render calls from activateControl() return at once.
     mDexSyncing = true;
     char action[32]{};
     char arg[600]{};
@@ -2871,6 +2897,47 @@ void NativeMusicUi::syncDexUi() {
         any = true;
     }
     mDexSyncing = false;
+    return any;
+}
+
+// The round headphones button (an Android view). Fields only, no braces.
+void NativeMusicUi::buildDexButtonJson(char* out, usize cap) {
+    Jw w{out, cap, 0};
+    out[0] = 0;
+    const bool on = mOpen && mDexOn && mConfig && mConfig->config().showFloatingButton;
+    if (!on) { jwRaw(w, "\"bn\":0"); return; }
+    float bx{}, by{}, d{};
+    calculateButtonLayout(bx, by, d);
+    const float vw = static_cast<float>(mViewportWidth > 0 ? mViewportWidth : 1280);
+    const float vh = static_cast<float>(mViewportHeight > 0 ? mViewportHeight : 720);
+    jwRaw(w, "\"bn\":1,\"bx\":"); jwInt(w, static_cast<int>(bx / vw * 1000.0f + 0.5f));
+    jwRaw(w, ",\"by\":");         jwInt(w, static_cast<int>(by / vh * 1000.0f + 0.5f));
+    jwRaw(w, ",\"bd\":");         jwInt(w, static_cast<int>(d / vw * 1000.0f + 0.5f));
+    jwRaw(w, ",\"bp\":");         jwInt(w, mSnapshot.playing ? 1 : 0);
+    jwRaw(w, ",\"ba\":");         jwInt(w, mPanelShown ? 1 : 0);
+    jwRaw(w, ",\"bk\":");         jwInt(w, useDarkTheme() ? 1 : 0);
+}
+
+// Panel hidden or module off: only the button needs the Android views.
+void NativeMusicUi::syncDexButton() {
+    pollDexActions();
+    char fields[200]{};
+    buildDexButtonJson(fields, sizeof(fields));
+    char json[216]{};
+    snprintf(json, sizeof(json), "{%s}", fields);
+    static char last[216];
+    static long long lastMs;
+    const long long now = monotonicMs();
+    if (strcmp(json, last) != 0 || now - lastMs > 1000) {
+        memcpy(last, json, strlen(json) + 1);
+        lastMs = now;
+        uidex::update(json);
+    }
+}
+
+void NativeMusicUi::syncDexUi() {
+    // Taps first.
+    const bool any = pollDexActions();
     const long long now = monotonicMs();
     if (!any && !mDexForce && now - mDexLastMs < 140) return;
     mDexLastMs = now;
@@ -2887,12 +2954,14 @@ void NativeMusicUi::syncDexUi() {
 void NativeMusicUi::renderDex() {
     if (!mOpen) {
         if (mDexShown) { uidex::hide(); mDexShown = false; }
+        syncDexButton();
         mApi->submitDrawCommands(ModuleId, strlen(ModuleId), mCommands, 0);
         mVisible = 0;
         return;
     }
     if (!mPanelShown) {
         if (mDexShown) { uidex::hide(); mDexShown = false; }
+        syncDexButton();
         syncGlass(false, 0, 0, 0, 0, 0);
         drawLyricsOverlay();
         drawFloatingButton();
@@ -4999,6 +5068,7 @@ void NativeMusicUi::drawHeadphoneIcon(float cx, float cy, float s, u32 color) {
 
 void NativeMusicUi::drawFloatingButton() {
     if (!mConfig || !mConfig->config().showFloatingButton) return;
+    if (mDexOn) return;   // the Dex UI draws its own button (Android view)
     float bx{}, by{}, d{};
     calculateButtonLayout(bx, by, d);
     const bool dark = useDarkTheme();
@@ -5028,6 +5098,7 @@ void NativeMusicUi::drawFloatingButton() {
 bool NativeMusicUi::handleButtonTouch(int action, int pointerId,
                                       float x, float y) {
     if (!mConfig || !mConfig->config().showFloatingButton) return false;
+    if (__atomic_load_n(&mDexOn, __ATOMIC_ACQUIRE) != 0) return false;   // the Android-view button takes the touches
     const bool isDown = action == 0 || action == 5;
     // Fast path without locking: only a finger-down can start a button
     // gesture, afterwards only that pointer's events matter.

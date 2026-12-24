@@ -7,7 +7,7 @@
 // callers poll().
 namespace ytclient {
 
-constexpr const char* ModVersion = "1.12.2";
+constexpr const char* ModVersion = "1.12.3";
 
 constexpr int MaxResults = 200;   // searches return 20; playlists up to 200
 

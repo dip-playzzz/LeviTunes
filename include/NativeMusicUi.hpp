@@ -136,6 +136,9 @@ private:
     bool ensureDex();
     void renderDex();
     void syncDexUi();
+    bool pollDexActions();
+    void syncDexButton();
+    void buildDexButtonJson(char* out, usize cap);
     void handleDexAction(const char* action, const char* arg);
     void buildDexState(char* out, usize cap);
     void buildDexRows(char* out, usize cap);

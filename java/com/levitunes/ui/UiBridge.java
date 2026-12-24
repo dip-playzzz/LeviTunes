@@ -84,6 +84,10 @@ public final class UiBridge {
     private static int builtW, builtH;
     private static int builtLook = -1;
     private static boolean big, builtBig;
+    private static Fab fab;
+    private static long fabCheckMs, fabHoldUntil;
+    private static int fbx = 957, fby = 200, fbd = 45;
+    private static boolean fabPlaying, fabActive, fabDark = true;
     private static long dragHoldUntil;
     private static ListView queueList;
     private static RowAdapter queueAdapter;
@@ -148,9 +152,10 @@ public final class UiBridge {
     }
 
     public static void update(final String json) {
-        lastState = json == null ? "{}" : json;
+        final String st = json == null ? "{}" : json;
+        if (st.indexOf("\"t\":") >= 0) lastState = st;   // a full panel state
         if (main == null) return;
-        main.post(new Runnable() { public void run() { applyState(lastState); } });
+        main.post(new Runnable() { public void run() { applyState(st); } });
     }
 
     public static void setRows(final String json) {
@@ -987,6 +992,10 @@ public final class UiBridge {
         p.leftMargin = x;
         p.topMargin = y;
         content.addView(card, p);
+        if (fab != null && fab.getParent() == content) {   // keep the button above the card
+            content.removeView(fab);
+            content.addView(fab, fab.getLayoutParams());
+        }
     }
 
     // ---- build the card -----------------------------------------------------------
@@ -1696,6 +1705,139 @@ public final class UiBridge {
         }
     }
 
+
+    // ---- the round headphones button ----------------------------------------------
+    private static final class Fab extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+        boolean pressed, moved;
+        float downX, downY;
+        int startL, startT;
+        long lastSendMs;
+
+        Fab(Activity a) { super(a); setClickable(true); }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            float r = Math.min(w, h) / 2f - Math.max(2f, w * 0.04f);
+            float cx = w / 2f, cy = h / 2f;
+            int face = fabDark ? 0xF21B1E25 : 0xF2E9ECF2;
+            int ring = fabDark ? 0x30FFFFFF : 0x40000000;
+            int ink = fabActive ? (fabDark ? MINT : 0xFF12A56E) : (fabDark ? TEXT : 0xFF1B1E25);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(fabDark ? 0x66000000 : 0x33000000);
+            c.drawCircle(cx + w * 0.02f, cy + w * 0.04f, r + 1f, p);
+            p.setColor(ring);
+            c.drawCircle(cx, cy, r, p);
+            p.setColor(face);
+            c.drawCircle(cx, cy, r - Math.max(1f, w * 0.02f), p);
+            if (pressed) { p.setColor(fabDark ? 0x26FFFFFF : 0x26000000); c.drawCircle(cx, cy, r - 2f, p); }
+            // headphones: band + two ear cups
+            float s = r * 0.62f;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeWidth(Math.max(2f, r * 0.13f));
+            p.setColor(ink);
+            rf.set(cx - s, cy - s * 1.05f, cx + s, cy + s * 0.95f);
+            c.drawArc(rf, 180f, 180f, false, p);
+            p.setStyle(Paint.Style.FILL);
+            float cw = s * 0.42f, ch = s * 0.78f;
+            rf.set(cx - s - cw * 0.55f, cy - s * 0.1f, cx - s + cw * 0.45f, cy - s * 0.1f + ch);
+            c.drawRoundRect(rf, cw * 0.4f, cw * 0.4f, p);
+            rf.set(cx + s - cw * 0.45f, cy - s * 0.1f, cx + s + cw * 0.55f, cy - s * 0.1f + ch);
+            c.drawRoundRect(rf, cw * 0.4f, cw * 0.4f, p);
+            if (!fabActive && fabPlaying) {
+                p.setColor(fabDark ? MINT : 0xFF12A56E);
+                c.drawCircle(cx + r * 0.62f, cy - r * 0.62f, w * 0.085f, p);
+            }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (!(getLayoutParams() instanceof FrameLayout.LayoutParams)) return false;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) getLayoutParams();
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX(); downY = e.getRawY();
+                    startL = lp.leftMargin; startT = lp.topMargin;
+                    pressed = true; moved = false;
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+                    float th = Math.max(12f, lp.width * 0.2f);
+                    if (!moved && dx * dx + dy * dy < th * th) return true;
+                    moved = true;
+                    int x = Math.max(0, Math.min(Math.round(startL + dx), dm.widthPixels - lp.width));
+                    int y = Math.max(0, Math.min(Math.round(startT + dy), dm.heightPixels - lp.height));
+                    lp.leftMargin = x; lp.topMargin = y;
+                    setLayoutParams(lp);
+                    long now = System.currentTimeMillis();
+                    fabHoldUntil = now + 600;
+                    fbx = Math.round(x * 1000f / dm.widthPixels);
+                    fby = Math.round(y * 1000f / dm.heightPixels);
+                    if (now - lastSendMs > 50) { lastSendMs = now; act("btndrag", fbx + "," + fby); }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    pressed = false;
+                    invalidate();
+                    if (moved) {
+                        act("btndrag", fbx + "," + fby);
+                        act("btnend", "");
+                    } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                        act("btn", "");
+                    }
+                    return true;
+            }
+            return true;
+        }
+    }
+
+    private static void removeFab() {
+        try {
+            if (fab != null && fab.getParent() instanceof ViewGroup)
+                ((ViewGroup) fab.getParent()).removeView(fab);
+        } catch (Throwable ignored) { }
+        fab = null;
+    }
+
+    private static void applyButton(JSONObject o) {
+        if (o.optInt("bn", 0) == 0) { removeFab(); return; }
+        long now = System.currentTimeMillis();
+        if (fab != null && (fab.getParent() == null || now - fabCheckMs > 1500)) {
+            fabCheckMs = now;
+            Activity cur = findActivity();
+            if (fab.getParent() == null || (cur != null && fab.getContext() != cur)) removeFab();
+        }
+        if (fab == null) {
+            Activity a = findActivity();
+            if (a == null) return;
+            fabCheckMs = now;
+            fab = new Fab(a);
+            ViewGroup content = (ViewGroup) a.findViewById(android.R.id.content);
+            if (content == null) content = (ViewGroup) a.getWindow().getDecorView();
+            content.addView(fab, new FrameLayout.LayoutParams(60, 60, Gravity.TOP | Gravity.LEFT));
+        }
+        fabPlaying = o.optInt("bp", 0) != 0;
+        fabActive = o.optInt("ba", 0) != 0;
+        fabDark = o.optInt("bk", 1) != 0;
+        if (now >= fabHoldUntil) { fbx = o.optInt("bx", fbx); fby = o.optInt("by", fby); }
+        fbd = o.optInt("bd", fbd);
+        android.util.DisplayMetrics dm = fab.getResources().getDisplayMetrics();
+        int dia = Math.max(Math.round(40 * dm.density), Math.round(dm.widthPixels * fbd / 1000f));
+        dia = Math.min(dia, Math.min(dm.widthPixels, dm.heightPixels));
+        int x = Math.max(0, Math.min(Math.round(dm.widthPixels * fbx / 1000f), dm.widthPixels - dia));
+        int y = Math.max(0, Math.min(Math.round(dm.heightPixels * fby / 1000f), dm.heightPixels - dia));
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) fab.getLayoutParams();
+        if (p.width != dia || p.height != dia || p.leftMargin != x || p.topMargin != y) {
+            p.width = dia; p.height = dia; p.leftMargin = x; p.topMargin = y;
+            fab.setLayoutParams(p);
+        }
+        fab.invalidate();
+    }
+
     // ---- state -------------------------------------------------------------------
     private static boolean radioOn, lyrOn;
 
@@ -1707,9 +1849,14 @@ public final class UiBridge {
     }
 
     private static void applyState(String json) {
+        try {
+            JSONObject b = new JSONObject(json == null || json.length() == 0 ? "{}" : json);
+            if (b.has("bn")) applyButton(b);
+        } catch (Throwable ignored) { }
         if (card == null || titleView == null) return;
         try {
             JSONObject o = new JSONObject(json == null || json.length() == 0 ? "{}" : json);
+            if (!o.has("t")) return;   // button-only update
             int lk = o.optInt("lk", look);
             if (lk < 0 || lk > 2) lk = 0;
             if (lk != look) {
