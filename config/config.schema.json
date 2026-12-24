@@ -64,6 +64,13 @@
     "shuffle_enabled": {
       "type": "boolean"
     },
+    "panel_size": {
+      "description": "Dex UI panel size: 0 = compact, 1 = large (wider, with the Up next list).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0
+    },
     "world_glow": {
       "description": "World lyrics: brighter, glowing blocks so they stay readable at night.",
       "type": "boolean",

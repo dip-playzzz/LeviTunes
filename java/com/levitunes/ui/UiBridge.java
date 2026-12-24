@@ -83,6 +83,11 @@ public final class UiBridge {
     private static int gx = 200, gy = 150, gw = 600, gh = 700;
     private static int builtW, builtH;
     private static int builtLook = -1;
+    private static boolean big, builtBig;
+    private static long dragHoldUntil;
+    private static ListView queueList;
+    private static RowAdapter queueAdapter;
+    private static TextView queueLabel;
 
     private static EditText searchBox;
     private static Icon clearIcon;
@@ -910,6 +915,8 @@ public final class UiBridge {
         menuLayer = null;
         menuSig = "";
         accentViews.clear();
+        queueList = null; queueAdapter = null; queueLabel = null;
+        lastCv = "\u0000";   // the next state sets the cover and the accent again
     }
 
     private static void hideUi() {
@@ -933,13 +940,13 @@ public final class UiBridge {
         int w = Math.round(dm.widthPixels * gw / 1000f);
         int h = Math.round(dm.heightPixels * gh / 1000f);
         float dens = dm.density;
-        w = Math.max(w, Math.round(300 * dens));
-        h = Math.max(h, Math.round(230 * dens));
+        w = Math.max(w, Math.round((big ? 420 : 300) * dens));
+        h = Math.max(h, Math.round((big ? 250 : 230) * dens));
         w = Math.min(w, dm.widthPixels);
         h = Math.min(h, dm.heightPixels);
-        float newU = Math.min(w / 560f, h / 410f);
+        float newU = Math.min(w / (big ? 760f : 560f), h / (big ? 470f : 410f));
         newU = Math.max(newU, dens * 0.62f);
-        if (builtLook != look || Math.abs(newU - U) / U > 0.04f) {
+        if (builtLook != look || builtBig != big || Math.abs(newU - U) / U > 0.04f) {
             // scale or look changed: build again at the new size
             removeCard();
             U = newU;
@@ -963,10 +970,11 @@ public final class UiBridge {
 
     private static void buildCard(Activity a) {
         android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
-        int w = Math.min(dm.widthPixels, Math.max(Math.round(dm.widthPixels * gw / 1000f), Math.round(300 * dm.density)));
-        int h = Math.min(dm.heightPixels, Math.max(Math.round(dm.heightPixels * gh / 1000f), Math.round(230 * dm.density)));
-        U = Math.max(Math.min(w / 560f, h / 410f), dm.density * 0.62f);
+        int w = Math.min(dm.widthPixels, Math.max(Math.round(dm.widthPixels * gw / 1000f), Math.round((big ? 420 : 300) * dm.density)));
+        int h = Math.min(dm.heightPixels, Math.max(Math.round(dm.heightPixels * gh / 1000f), Math.round((big ? 250 : 230) * dm.density)));
+        U = Math.max(Math.min(w / (big ? 760f : 560f), h / (big ? 470f : 410f)), dm.density * 0.62f);
         builtLook = look;
+        builtBig = big;
         builtW = w;
         builtH = h;
         accentViews.clear();
@@ -1025,121 +1033,16 @@ public final class UiBridge {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
         root.addView(header, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+        header.setClickable(true);
+        header.setOnTouchListener(new HeaderDrag());
 
-        // ---- search row
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout field = new LinearLayout(a);
-        field.setOrientation(LinearLayout.HORIZONTAL);
-        field.setGravity(Gravity.CENTER_VERTICAL);
-        field.setBackground(new Surface(d(18), 3));
-        field.setPadding(d(12), 0, d(8), 0);
-        Icon mag = new Icon(a, SEARCH);
-        mag.color = 0xFFC3CAD6;
-        mag.scale = 0.9f;
-        field.addView(mag, lp(d(18), d(18), 0f));
-        searchBox = new EditText(a);
-        searchBox.setSingleLine(true);
-        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(12.5f));
-        searchBox.setTextColor(TEXT);
-        searchBox.setHintTextColor(0xFF8A93A3);
-        searchBox.setBackground(null);
-        searchBox.setIncludeFontPadding(false);
-        searchBox.setPadding(d(8), 0, d(4), 0);
-        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchBox.setHorizontallyScrolling(true);
-        searchBox.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int st, int c, int af) { }
-            public void onTextChanged(CharSequence s, int st, int b, int c) { }
-            public void afterTextChanged(android.text.Editable e) {
-                if (clearIcon != null)
-                    clearIcon.setVisibility(e != null && e.length() > 0 ? View.VISIBLE : View.GONE);
-                if (!applyingText) act("type", e == null ? "" : e.toString());
-            }
-        });
-        searchBox.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent ev) {
-                submitSearch();
-                return true;
-            }
-        });
-        field.addView(searchBox, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        clearIcon = new Icon(a, CLEAR);
-        clearIcon.color = 0xFFC3CAD6;
-        clearIcon.scale = 0.7f;
-        clearIcon.setVisibility(View.GONE);
-        clearIcon.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                searchBox.setText("");
-                act("submit", "");
-            }
-        });
-        field.addView(clearIcon, lp(d(26), d(26), 0f));
-        row.addView(field, lp(0, d(38), 1f));
-
-        LinearLayout src = new LinearLayout(a);
-        src.setOrientation(LinearLayout.HORIZONTAL);
-        src.setGravity(Gravity.CENTER_VERTICAL);
-        src.setPadding(d(13), 0, d(9), d(2));
-        raise(src, buttonBase(), 19);
-        srcDot = new Icon(a, DOT);
-        srcDot.useAccent = true;
-        srcDot.scale = 0.9f;
-        accentViews.add(srcDot);
-        src.addView(srcDot, lpm(d(9), d(9), 0f, 0, 0, 6, 0));
-        sourceText = tv(a, "All music", 11.5f, TEXT, false);
-        src.addView(sourceText);
-        Icon arrow = new Icon(a, TRI);
-        arrow.color = 0xFFC3CAD6;
-        arrow.scale = 0.9f;
-        src.addView(arrow, lpm(d(18), d(18), 0f, 8, 0, 0, 0));
-        src.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { act("src", ""); }
-        });
-        row.addView(src, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(38), 0f, 8, 0, 0, 0));
-
-        LinearLayout go = new LinearLayout(a);
-        go.setOrientation(LinearLayout.HORIZONTAL);
-        go.setGravity(Gravity.CENTER_VERTICAL);
-        go.setPadding(d(12), 0, d(14), d(2));
-        raise(go, buttonBase(), 19);
-        Icon goIcon = new Icon(a, SEARCH);
-        goIcon.useAccent = true;
-        goIcon.scale = 0.9f;
-        accentViews.add(goIcon);
-        go.addView(goIcon, lpm(d(18), d(18), 0f, 0, 0, 6, 0));
-        actionText = tv(a, "Search", 11.5f, accent, false);
-        searchLabel = actionText;
-        go.addView(actionText);
-        go.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { submitSearch(); }
-        });
-        row.addView(go, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(38), 0f, 8, 0, 0, 0));
+        // ---- search row + list
+        final LinearLayout row = makeSearchRow(a);
         root.addView(row, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 9, 0, 8));
+        root.addView(makeList(a), lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // ---- list
-        adapter = new RowAdapter(a);
-        listView = new ListView(a);
-        listView.setAdapter(adapter);
-        listView.setDivider(null);
-        listView.setDividerHeight(0);
-        listView.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        listView.setCacheColorHint(Color.TRANSPARENT);
-        listView.setVerticalScrollBarEnabled(true);
-        listView.setScrollBarSize(Math.max(2, d(2.5f)));
-        listView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        listView.setBackground(new Surface(d(14), 0));
-        listView.setPadding(0, d(3), 0, d(3));
-        listView.setClipToPadding(false);
-        listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
-                act("row", String.valueOf(pos));
-            }
-        });
-        root.addView(listView, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
+        if (big) { buildLargeBody(a, root, row); return; }
         // ---- now playing strip: two rows, like the native panel
         LinearLayout strip = new LinearLayout(a);
         strip.setOrientation(LinearLayout.VERTICAL);
@@ -1235,6 +1138,317 @@ public final class UiBridge {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 8, 0, 0));
     }
 
+
+    /** Drag the card by its header; a double tap puts it back in the middle. */
+    private static final class HeaderDrag implements View.OnTouchListener {
+        float downX, downY;
+        int startL, startT;
+        boolean moved;
+        long lastTapMs, lastSendMs;
+
+        public boolean onTouch(View v, MotionEvent e) {
+            if (card == null || !(card.getLayoutParams() instanceof FrameLayout.LayoutParams)) return false;
+            FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) card.getLayoutParams();
+            android.util.DisplayMetrics dm = card.getResources().getDisplayMetrics();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX(); downY = e.getRawY();
+                    startL = p.leftMargin; startT = p.topMargin;
+                    moved = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+                    if (!moved && Math.abs(dx) + Math.abs(dy) < 8 * dm.density) return true;
+                    moved = true;
+                    int x = Math.max(0, Math.min(Math.round(startL + dx), dm.widthPixels - p.width));
+                    int y = Math.max(0, Math.min(Math.round(startT + dy), dm.heightPixels - p.height));
+                    p.leftMargin = x; p.topMargin = y;
+                    card.setLayoutParams(p);
+                    long now = System.currentTimeMillis();
+                    dragHoldUntil = now + 600;
+                    gx = Math.round(x * 1000f / dm.widthPixels);
+                    gy = Math.round(y * 1000f / dm.heightPixels);
+                    if (now - lastSendMs > 50) { lastSendMs = now; act("drag", gx + "," + gy); }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                    if (moved) {
+                        act("drag", gx + "," + gy);
+                        act("dragend", "");
+                        lastTapMs = 0;
+                    } else {
+                        long now = System.currentTimeMillis();
+                        if (now - lastTapMs < 350) { act("dragreset", ""); lastTapMs = 0; dragHoldUntil = 0; }
+                        else lastTapMs = now;
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    if (moved) act("dragend", "");
+                    return true;
+            }
+            return true;
+        }
+    }
+
+    private static LinearLayout makeSearchRow(Activity a) {
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout field = new LinearLayout(a);
+        field.setOrientation(LinearLayout.HORIZONTAL);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setBackground(new Surface(d(18), 3));
+        field.setPadding(d(12), 0, d(8), 0);
+        Icon mag = new Icon(a, SEARCH);
+        mag.color = 0xFFC3CAD6;
+        mag.scale = 0.9f;
+        field.addView(mag, lp(d(18), d(18), 0f));
+        searchBox = new EditText(a);
+        searchBox.setSingleLine(true);
+        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(12.5f));
+        searchBox.setTextColor(TEXT);
+        searchBox.setHintTextColor(0xFF8A93A3);
+        searchBox.setBackground(null);
+        searchBox.setIncludeFontPadding(false);
+        searchBox.setPadding(d(8), 0, d(4), 0);
+        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchBox.setHorizontallyScrolling(true);
+        searchBox.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int c, int af) { }
+            public void onTextChanged(CharSequence s, int st, int b, int c) { }
+            public void afterTextChanged(android.text.Editable e) {
+                if (clearIcon != null)
+                    clearIcon.setVisibility(e != null && e.length() > 0 ? View.VISIBLE : View.GONE);
+                if (!applyingText) act("type", e == null ? "" : e.toString());
+            }
+        });
+        searchBox.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent ev) {
+                submitSearch();
+                return true;
+            }
+        });
+        field.addView(searchBox, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        clearIcon = new Icon(a, CLEAR);
+        clearIcon.color = 0xFFC3CAD6;
+        clearIcon.scale = 0.7f;
+        clearIcon.setVisibility(View.GONE);
+        clearIcon.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                searchBox.setText("");
+                act("submit", "");
+            }
+        });
+        field.addView(clearIcon, lp(d(26), d(26), 0f));
+        row.addView(field, lp(0, d(38), 1f));
+
+        LinearLayout src = new LinearLayout(a);
+        src.setOrientation(LinearLayout.HORIZONTAL);
+        src.setGravity(Gravity.CENTER_VERTICAL);
+        src.setPadding(d(13), 0, d(9), d(2));
+        raise(src, buttonBase(), 19);
+        srcDot = new Icon(a, DOT);
+        srcDot.useAccent = true;
+        srcDot.scale = 0.9f;
+        accentViews.add(srcDot);
+        src.addView(srcDot, lpm(d(9), d(9), 0f, 0, 0, 6, 0));
+        sourceText = tv(a, "All music", 11.5f, TEXT, false);
+        src.addView(sourceText);
+        Icon arrow = new Icon(a, TRI);
+        arrow.color = 0xFFC3CAD6;
+        arrow.scale = 0.9f;
+        src.addView(arrow, lpm(d(18), d(18), 0f, 8, 0, 0, 0));
+        src.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act("src", ""); }
+        });
+        row.addView(src, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(38), 0f, 8, 0, 0, 0));
+
+        LinearLayout go = new LinearLayout(a);
+        go.setOrientation(LinearLayout.HORIZONTAL);
+        go.setGravity(Gravity.CENTER_VERTICAL);
+        go.setPadding(d(12), 0, d(14), d(2));
+        raise(go, buttonBase(), 19);
+        Icon goIcon = new Icon(a, SEARCH);
+        goIcon.useAccent = true;
+        goIcon.scale = 0.9f;
+        accentViews.add(goIcon);
+        go.addView(goIcon, lpm(d(18), d(18), 0f, 0, 0, 6, 0));
+        actionText = tv(a, "Search", 11.5f, accent, false);
+        searchLabel = actionText;
+        go.addView(actionText);
+        go.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { submitSearch(); }
+        });
+        row.addView(go, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, d(38), 0f, 8, 0, 0, 0));
+        return row;
+    }
+
+    private static ListView makeList(Activity a) {
+        adapter = new RowAdapter(a, 46, 38, false);
+        listView = new ListView(a);
+        listView.setAdapter(adapter);
+        listView.setDivider(null);
+        listView.setDividerHeight(0);
+        listView.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        listView.setCacheColorHint(Color.TRANSPARENT);
+        listView.setVerticalScrollBarEnabled(true);
+        listView.setScrollBarSize(Math.max(2, d(2.5f)));
+        listView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        listView.setBackground(new Surface(d(14), 0));
+        listView.setPadding(0, d(3), 0, d(3));
+        listView.setClipToPadding(false);
+        listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                act("row", String.valueOf(pos));
+            }
+        });
+        return listView;
+    }
+
+    /** Large layout: now playing + Up next on the left, search + songs on the right. */
+    private static void buildLargeBody(final Activity a, LinearLayout root, LinearLayout searchRow) {
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(body, lpm(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f, 0, 9, 0, 0));
+
+        // ---- left column
+        LinearLayout left = new LinearLayout(a);
+        left.setOrientation(LinearLayout.VERTICAL);
+        body.addView(left, lpm(d(246), ViewGroup.LayoutParams.MATCH_PARENT, 0f, 0, 0, 10, 0));
+
+        LinearLayout now = new LinearLayout(a);
+        now.setOrientation(LinearLayout.VERTICAL);
+        now.setGravity(Gravity.CENTER_HORIZONTAL);
+        now.setPadding(d(10), d(9), d(10), d(7));
+        now.setBackground(new Surface(d(15), 1));
+
+        nowCover = new CoverView(a, 12);
+        now.addView(nowCover, lp(d(108), d(108), 0f));
+        titleView = tv(a, "Choose a song", 14, TEXT, false);
+        titleView.setGravity(Gravity.CENTER);
+        artistView = tv(a, "LeviTunes", 10.5f, MUTED, false);
+        artistView.setGravity(Gravity.CENTER);
+        now.addView(titleView, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 8, 0, 0));
+        now.addView(artistView, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 3, 0, 0));
+
+        LinearLayout tags = new LinearLayout(a);
+        tags.setOrientation(LinearLayout.HORIZONTAL);
+        tags.setGravity(Gravity.CENTER);
+        radioBtn = tag(a, "RADIO", "radio");
+        saveBtn = tag(a, "SAVE", "save");
+        saveBtn.setVisibility(View.GONE);
+        lyrBtn = tag(a, "LYRICS", "lyr");
+        tags.addView(radioBtn);
+        tags.addView(saveBtn);
+        tags.addView(lyrBtn);
+        now.addView(tags, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 3, 0, 0));
+
+        LinearLayout seekRow = new LinearLayout(a);
+        seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        curTime = tv(a, "0:00", 9.5f, MUTED, false);
+        seekRow.addView(curTime);
+        seekBar = new Slim(a);
+        seekBar.max = 1000;
+        seekBar.listener = new SlimListener() {
+            public void onStart() { seeking = true; }
+            public void onChange(int v, boolean user) { }
+            public void onStop(int v) { seeking = false; act("seek", String.valueOf(v)); }
+        };
+        accentViews.add(seekBar);
+        seekRow.addView(seekBar, lpm(0, d(20), 1f, 4, 0, 4, 0));
+        durTime = tv(a, "0:00", 9.5f, MUTED, false);
+        seekRow.addView(durTime);
+        now.addView(seekRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+
+        LinearLayout tr = new LinearLayout(a);
+        tr.setOrientation(LinearLayout.HORIZONTAL);
+        tr.setGravity(Gravity.CENTER);
+        shufIcon = flat(a, SHUF, "shuf");
+        Icon prev = flat(a, PREV, "prev");
+        playIcon = new Icon(a, PLAY);
+        playIcon.scale = 0.5f;
+        playIcon.color = 0xFF08221A;
+        Raised pr = raise(playIcon, buttonBase(), 21);
+        pr.filled = true;
+        playIcon.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act("play", ""); }
+        });
+        Icon next = flat(a, NEXT, "next");
+        loopIcon = flat(a, LOOP, "loop");
+        tr.addView(shufIcon, lp(d(32), d(34), 0f));
+        tr.addView(prev, lp(d(32), d(34), 0f));
+        tr.addView(playIcon, lpm(d(46), d(42), 0f, 3, 0, 3, 0));
+        tr.addView(next, lp(d(32), d(34), 0f));
+        tr.addView(loopIcon, lp(d(32), d(34), 0f));
+        now.addView(tr, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+
+        LinearLayout volRow = new LinearLayout(a);
+        volRow.setOrientation(LinearLayout.HORIZONTAL);
+        volRow.setGravity(Gravity.CENTER_VERTICAL);
+        speakerIcon = new Icon(a, SPEAKER);
+        speakerIcon.color = MUTED;
+        speakerIcon.scale = 0.78f;
+        speakerIcon.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { act("mute", ""); }
+        });
+        volRow.addView(speakerIcon, lp(d(24), d(24), 0f));
+        volumeBar = new Slim(a);
+        volumeBar.max = 100;
+        volumeBar.progress = 80;
+        volumeBar.listener = new SlimListener() {
+            public void onStart() { volumeDragging = true; }
+            public void onChange(int v, boolean user) {
+                if (user) { lastUserVolumeMs = System.currentTimeMillis(); act("vol", String.valueOf(v)); }
+            }
+            public void onStop(int v) { volumeDragging = false; }
+        };
+        accentViews.add(volumeBar);
+        volRow.addView(volumeBar, lp(0, d(22), 1f));
+        now.addView(volRow, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+        left.addView(now, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
+
+        queueLabel = tv(a, "Up next", 10.5f, MUTED, true);
+        left.addView(queueLabel, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 4, 7, 0, 4));
+        queueAdapter = new RowAdapter(a, 40, 30, true);
+        queueList = new ListView(a);
+        queueList.setAdapter(queueAdapter);
+        queueList.setDivider(null);
+        queueList.setDividerHeight(0);
+        queueList.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        queueList.setCacheColorHint(Color.TRANSPARENT);
+        queueList.setVerticalScrollBarEnabled(true);
+        queueList.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        queueList.setBackground(new Surface(d(14), 0));
+        queueList.setPadding(0, d(2), 0, d(2));
+        queueList.setClipToPadding(false);
+        queueList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                act("qrow", String.valueOf(pos));
+            }
+        });
+        left.addView(queueList, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // ---- right column
+        LinearLayout right = new LinearLayout(a);
+        right.setOrientation(LinearLayout.VERTICAL);
+        body.addView(right, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        ((ViewGroup) searchRow.getParent()).removeView(searchRow);
+        right.addView(searchRow, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 0, 0, 8));
+        ViewGroup old = (ViewGroup) listView.getParent();
+        if (old != null) old.removeView(listView);
+        right.addView(listView, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
     /** Small text-only label button (SAVE / LYRICS / RADIO). */
     private static TextView tag(Activity a, String label, final String action) {
         TextView t = tv(a, label, 8.5f, MUTED, true);
@@ -1286,8 +1500,12 @@ public final class UiBridge {
         String[] sub = new String[0];
         String[] cov = new String[0];
         boolean[] sel = new boolean[0];
+        final int rowH, cvSize;
+        final boolean queue;
 
-        RowAdapter(Activity act) { a = act; }
+        RowAdapter(Activity act, int rowH, int cvSize, boolean queue) {
+            a = act; this.rowH = rowH; this.cvSize = cvSize; this.queue = queue;
+        }
 
         public int getCount() { return title.length; }
         public Object getItem(int i) { return title[i]; }
@@ -1306,8 +1524,8 @@ public final class UiBridge {
                 h = new RowHolder();
                 h.bg = new RowBg();
                 inner.setBackground(h.bg);
-                h.cover = new CoverView(a, 8);
-                inner.addView(h.cover, lpm(d(38), d(38), 0f, 0, 0, 10, 0));
+                h.cover = new CoverView(a, queue ? 6 : 8);
+                inner.addView(h.cover, lpm(d(cvSize), d(cvSize), 0f, 0, 0, 10, 0));
                 LinearLayout col = new LinearLayout(a);
                 col.setOrientation(LinearLayout.VERTICAL);
                 h.title = tv(a, "", 13.5f, TEXT, false);
@@ -1319,9 +1537,10 @@ public final class UiBridge {
                 h.dots = new Icon(a, DOTS);
                 h.dots.color = MUTED;
                 h.dots.scale = 0.62f;
+                h.dots.setVisibility(queue ? View.GONE : View.VISIBLE);
                 inner.addView(h.dots, lp(d(32), d(38), 0f));
                 outer.addView(inner, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, d(46)));
+                        ViewGroup.LayoutParams.MATCH_PARENT, d(rowH)));
                 outer.setTag(h);
                 root = outer;
             } else {
@@ -1349,27 +1568,47 @@ public final class UiBridge {
         if (json.equals(lastRows) && adapter.getCount() > 0) return;
         lastRows = json;
         try {
-            JSONArray arr = new JSONArray(json);
-            int n = arr.length();
-            String[] t = new String[n];
-            String[] s = new String[n];
-            String[] c = new String[n];
-            boolean[] sel = new boolean[n];
-            for (int i = 0; i < n; i++) {
-                JSONObject o = arr.getJSONObject(i);
-                t[i] = o.optString("t", "");
-                s[i] = o.optString("a", "");
-                c[i] = o.optString("c", "");
-                sel[i] = o.optInt("s", 0) != 0;
+            JSONArray arr;
+            JSONArray qarr = null;
+            if (json.startsWith("{")) {
+                JSONObject top = new JSONObject(json);
+                arr = top.optJSONArray("r");
+                qarr = top.optJSONArray("q");
+                if (arr == null) arr = new JSONArray();
+            } else {
+                arr = new JSONArray(json);
             }
             int first = listView.getFirstVisiblePosition();
-            adapter.title = t;
-            adapter.sub = s;
-            adapter.cov = c;
-            adapter.sel = sel;
-            adapter.notifyDataSetChanged();
-            if (first > 0 && first < n) listView.setSelection(first);
+            fillAdapter(adapter, arr);
+            if (first > 0 && first < adapter.getCount()) listView.setSelection(first);
+            if (queueAdapter != null) {
+                fillAdapter(queueAdapter, qarr == null ? new JSONArray() : qarr);
+                if (queueLabel != null) {
+                    int qn = queueAdapter.getCount();
+                    queueLabel.setText(qn == 0 ? "Up next - empty" : "Up next - " + qn);
+                }
+            }
         } catch (Throwable ignored) { }
+    }
+
+    private static void fillAdapter(RowAdapter ad, JSONArray arr) throws Exception {
+        int n = arr.length();
+        String[] t = new String[n];
+        String[] s = new String[n];
+        String[] c = new String[n];
+        boolean[] sel = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            JSONObject o = arr.getJSONObject(i);
+            t[i] = o.optString("t", "");
+            s[i] = o.optString("a", "");
+            c[i] = o.optString("c", "");
+            sel[i] = o.optInt("s", 0) != 0;
+        }
+        ad.title = t;
+        ad.sub = s;
+        ad.cov = c;
+        ad.sel = sel;
+        ad.notifyDataSetChanged();
     }
 
     // ---- accent from the cover ---------------------------------------------------
@@ -1447,6 +1686,7 @@ public final class UiBridge {
 
     private static void onCoversChanged() {
         if (adapter != null) adapter.notifyDataSetChanged();
+        if (queueAdapter != null) queueAdapter.notifyDataSetChanged();
         if (nowCover != null) {
             nowCover.refresh();
             Bitmap b = nowCover.bitmap();
@@ -1475,8 +1715,17 @@ public final class UiBridge {
                 ensureGeometry();   // builds again with the new look
                 if (card == null) return;
             }
+            boolean nb = o.optInt("sz", big ? 1 : 0) == 1;
+            if (nb != big) {
+                big = nb;
+                gx = o.optInt("gx", gx); gy = o.optInt("gy", gy);
+                gw = o.optInt("gw", gw); gh = o.optInt("gh", gh);
+                ensureGeometry();   // builds again for the new size
+                if (card == null) return;
+            }
             int nx = o.optInt("gx", gx), ny = o.optInt("gy", gy);
             int nw = o.optInt("gw", gw), nh = o.optInt("gh", gh);
+            if (System.currentTimeMillis() < dragHoldUntil) { nx = gx; ny = gy; }
             if (nx != gx || ny != gy || nw != gw || nh != gh) {
                 gx = nx; gy = ny; gw = nw; gh = nh;
                 ensureGeometry();

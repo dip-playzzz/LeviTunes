@@ -3,6 +3,17 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.12.1
+- **Draggable panel.** Drag the Dex UI card by its header (the top bar with the logo).
+  The position is remembered. Double-tap the header to put it back in the middle.
+- **Two sizes.** New Mod Menu setting "Panel size": Compact (as before) or Large. Large is
+  wider and a bit taller: a big cover, title, seek bar, buttons and volume on the left,
+  an "Up next" list under them (tap a song to play it now), and search plus the song list
+  on the right.
+- **Mod Menu:** "Pause Playback" removed ("Stop Playback" stays; the panel has Play/Pause).
+- **Fix:** after changing UI Style or size, the playing song's cover and the cover colour
+  accent come back at once instead of showing the placeholder note.
+
 ## 1.11.7
 - **The panel is now the Android-view UI (Dex UI) for every style.** UI Style in the
   Mod Menu is back to three options: Classic, Glass and Blur. They are all drawn by the

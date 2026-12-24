@@ -11,6 +11,8 @@ static constexpr const char* LogTag = "LeviTunes";
 // Compact single-card layout. All numbers are base units (scale == 1.0 -> px).
 static constexpr float BasePanelWidth = 560.0f;
 static constexpr float BasePanelHeight = 410.0f;
+static constexpr float LargePanelWidth = 760.0f;
+static constexpr float LargePanelHeight = 470.0f;
 static constexpr int VisibleSources = 7;
 static constexpr float HeaderH = 60.0f;
 static constexpr float SearchRowY = 68.0f;
@@ -324,8 +326,11 @@ void NativeMusicUi::initializeSettingsEntries() {
                    "UI Style", leviabi::ConfigType::Radio, uiStyle,
                    // The Mod Menu keeps only the first 22 characters of this list.
                    "Classic,Glass,Blur");
-    setConfigEntry(mSettings[mSettingCount++], "pause_playback",
-                   "Pause Playback", leviabi::ConfigType::Button, "");
+    char panelSize[4]{};
+    snprintf(panelSize, sizeof(panelSize), "%d", mConfig->config().panelSize);
+    setConfigEntry(mSettings[mSettingCount++], "panel_size",
+                   "Panel size", leviabi::ConfigType::Radio, panelSize,
+                   "Compact,Large");
     setConfigEntry(mSettings[mSettingCount++], "stop_playback",
                    "Stop Playback", leviabi::ConfigType::Button, "");
     setConfigEntry(mSettings[mSettingCount++], "import_songs",
@@ -758,17 +763,20 @@ void NativeMusicUi::calculateLayout(float& x, float& y, float& w, float& h,
     const float screenH = static_cast<float>(mViewportHeight);
     const float manualScale = clampFloat(
         mConfig->config().uiScalePercent / 100.0f, 0.40f, 1.50f);
+    const bool large = mDexOn && mConfig->config().panelSize == 1;
+    const float baseW = large ? LargePanelWidth : BasePanelWidth;
+    const float baseH = large ? LargePanelHeight : BasePanelHeight;
     if (mConfig->config().autoResolutionScale) {
-        float fitScale = minFloat((screenW - 8.0f) / BasePanelWidth,
-                                  (screenH - 8.0f) / BasePanelHeight);
+        float fitScale = minFloat((screenW - 8.0f) / baseW,
+                                  (screenH - 8.0f) / baseH);
         fitScale = clampFloat(fitScale, 0.30f, 1.50f);
         scale = minFloat(manualScale, fitScale);
     } else {
         scale = manualScale;
     }
     scale = clampFloat(scale, 0.30f, 1.50f);
-    w = BasePanelWidth * scale;
-    h = BasePanelHeight * scale;
+    w = baseW * scale;
+    h = baseH * scale;
     if (!mPanelPositionValid) {
         if (mConfig->config().uiPanelPositionSaved) {
             mPanelX = static_cast<float>(mConfig->config().uiPanelX);
@@ -2661,6 +2669,7 @@ void NativeMusicUi::buildDexState(char* out, usize cap) {
     }
     jwRaw(w, ",\"lyr\":"); jwInt(w, mConfig->config().showLyricsOverlay ? 1 : 0);
     jwRaw(w, ",\"lk\":");  jwInt(w, mConfig->config().uiStyle);
+    jwRaw(w, ",\"sz\":");  jwInt(w, mConfig->config().panelSize);
     jwRaw(w, ",\"ts\":");   jwInt(w, mToastSeq);
     jwRaw(w, ",\"tm\":");   jwStr(w, mToast);
     if (mMenuOpen && mMenuCount > 0) {
@@ -2679,7 +2688,7 @@ void NativeMusicUi::buildDexState(char* out, usize cap) {
 void NativeMusicUi::buildDexRows(char* out, usize cap) {
     Jw w{out, cap, 0};
     out[0] = 0;
-    jwRaw(w, "[");
+    jwRaw(w, "{\"r\":[");
     int count = 0;
     const int selected = selectedGlobalIndex();
     if (!mOnline) {
@@ -2727,7 +2736,20 @@ void NativeMusicUi::buildDexRows(char* out, usize cap) {
             jwRaw(w, "}");
         }
     }
-    jwRaw(w, "]");
+    jwRaw(w, "],\"q\":[");
+    if (mConfig->config().panelSize == 1) {   // "Up next" (large layout)
+        for (int i = 0; i < mQueueCount && i < 24 && w.n + 700 < cap; ++i) {
+            const OnlineItem& it = mQueue[i];
+            char cv[200]{};
+            dexCoverUrl(it, it.kind == OiLocal && inDownloads(it.id), cv, sizeof(cv));
+            if (i) jwRaw(w, ",");
+            jwRaw(w, "{\"t\":");  jwStr(w, it.title);
+            jwRaw(w, ",\"a\":");  jwStr(w, it.artist);
+            jwRaw(w, ",\"c\":");  jwStr(w, cv);
+            jwRaw(w, ",\"s\":0}");
+        }
+    }
+    jwRaw(w, "]}");
 }
 
 static int dexInt(const char* s) {
@@ -2766,6 +2788,40 @@ void NativeMusicUi::handleDexAction(const char* action, const char* arg) {
         const bool now = !mConfig->config().showLyricsOverlay;
         mConfig->setShowLyricsOverlay(now);
         toast(now ? "Lyrics on screen: on" : "Lyrics on screen: off");
+        return;
+    }
+    if (strcmp(action, "drag") == 0) {
+        const char* comma = strchr(arg, ',');
+        if (comma) {
+            const float vw = static_cast<float>(mViewportWidth > 0 ? mViewportWidth : 1280);
+            const float vh = static_cast<float>(mViewportHeight > 0 ? mViewportHeight : 720);
+            mPanelX = dexInt(arg) * vw / 1000.0f;
+            mPanelY = dexInt(comma + 1) * vh / 1000.0f;
+            mPanelPositionValid = true;
+        }
+        return;
+    }
+    if (strcmp(action, "dragend") == 0) {
+        if (mPanelPositionValid) savePanelUiState();
+        return;
+    }
+    if (strcmp(action, "dragreset") == 0) {
+        float lx = 0, ly = 0, lw = 0, lh = 0, ls = 1;
+        calculateLayout(lx, ly, lw, lh, ls);
+        mPanelX = maxFloat(0.0f, (static_cast<float>(mViewportWidth) - lw) * 0.5f);
+        mPanelY = maxFloat(0.0f, (static_cast<float>(mViewportHeight) - lh) * 0.5f);
+        mPanelPositionValid = true;
+        savePanelUiState();
+        return;
+    }
+    if (strcmp(action, "qrow") == 0) {
+        const int i = dexInt(arg);
+        if (i >= 0 && i < mQueueCount) {
+            OnlineItem item = mQueue[i];
+            queueRemove(i);
+            refreshQueueView();
+            startListItem(item);
+        }
         return;
     }
     if (strcmp(action, "hide") == 0) {
