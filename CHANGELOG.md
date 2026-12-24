@@ -3,6 +3,10 @@
 Versions follow the rule: a hotfix adds 1 to the last number; a bigger update
 jumps (for example 1.3.4 to 1.4.1).
 
+## 1.12.2
+- Large layout: smaller cover next to the title, artist and RADIO/SAVE/LYRICS, so the
+  "Up next" list has room for more songs.
+
 ## 1.12.1
 - **Draggable panel.** Drag the Dex UI card by its header (the top bar with the logo).
   The position is remembered. Double-tap the header to put it back in the middle.

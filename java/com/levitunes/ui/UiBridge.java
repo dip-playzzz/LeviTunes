@@ -1318,24 +1318,23 @@ public final class UiBridge {
 
         LinearLayout now = new LinearLayout(a);
         now.setOrientation(LinearLayout.VERTICAL);
-        now.setGravity(Gravity.CENTER_HORIZONTAL);
         now.setPadding(d(10), d(9), d(10), d(7));
         now.setBackground(new Surface(d(15), 1));
 
-        nowCover = new CoverView(a, 12);
-        now.addView(nowCover, lp(d(108), d(108), 0f));
+        LinearLayout top = new LinearLayout(a);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        nowCover = new CoverView(a, 10);
+        top.addView(nowCover, lpm(d(84), d(84), 0f, 0, 0, 10, 0));
+        LinearLayout names = new LinearLayout(a);
+        names.setOrientation(LinearLayout.VERTICAL);
         titleView = tv(a, "Choose a song", 14, TEXT, false);
-        titleView.setGravity(Gravity.CENTER);
         artistView = tv(a, "LeviTunes", 10.5f, MUTED, false);
-        artistView.setGravity(Gravity.CENTER);
-        now.addView(titleView, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 8, 0, 0));
-        now.addView(artistView, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+        names.addView(titleView);
+        names.addView(artistView, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 3, 0, 0));
-
         LinearLayout tags = new LinearLayout(a);
         tags.setOrientation(LinearLayout.HORIZONTAL);
-        tags.setGravity(Gravity.CENTER);
         radioBtn = tag(a, "RADIO", "radio");
         saveBtn = tag(a, "SAVE", "save");
         saveBtn.setVisibility(View.GONE);
@@ -1343,8 +1342,11 @@ public final class UiBridge {
         tags.addView(radioBtn);
         tags.addView(saveBtn);
         tags.addView(lyrBtn);
-        now.addView(tags, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 0, 3, 0, 0));
+        names.addView(tags, lpm(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f, -6, 5, 0, 0));
+        top.addView(names, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        now.addView(top, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0f));
 
         LinearLayout seekRow = new LinearLayout(a);
         seekRow.setOrientation(LinearLayout.HORIZONTAL);
